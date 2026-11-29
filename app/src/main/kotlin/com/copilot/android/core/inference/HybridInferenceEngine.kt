@@ -9,6 +9,8 @@ import com.google.firebase.ai.InferenceMode
 import com.google.firebase.ai.OnDeviceConfig
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.ImagePart
+import com.google.firebase.ai.type.TextPart
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import timber.log.Timber
@@ -75,11 +77,10 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
 
     override suspend fun describeImage(image: Bitmap, prompt: String): String? {
         return try {
-            val content = Content.Builder()
-                .setRole("user")
-                .addImage(image)
-                .addText(prompt)
-                .build()
+            val content = Content(
+                "user",
+                listOf(ImagePart(image), TextPart(prompt)),
+            )
             model.generateContent(content).text
         } catch (e: Exception) {
             Timber.w(e, "Image description failed")
@@ -88,7 +89,7 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
     }
 
     private fun userContent(text: String): Content =
-        Content.Builder().setRole("user").addText(text).build()
+        Content("user", listOf(TextPart(text)))
 
     private fun com.google.firebase.ai.InferenceSource.toAppSource(): InferenceSource =
         when (this) {
