@@ -1,0 +1,278 @@
+package com.copilot.android.agent.workflow
+
+import com.copilot.android.agent.device.ActionResult
+import com.copilot.android.agent.device.DeviceActionExecutor
+import com.copilot.android.data.db.WorkflowDao
+import com.copilot.android.data.db.WorkflowEntity
+import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import timber.log.Timber
+import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Workflow Agent:
+ *  - RECORD mode: captures DeviceActionAgent tool invocations into an ordered step list
+ *  - PLAN mode: LLM generates a step plan which the user reviews & approves
+ *  - REPLAY: executes saved workflow steps sequentially
+ *
+ * All modes respect the single-confirmation gate (workflow invocation confirms once).
+ */
+@Singleton
+class WorkflowAgent @Inject constructor(
+    private val workflowDao: WorkflowDao,
+    private val actionExecutor: DeviceActionExecutor,
+) {
+    // -----------------------------------------------------------------------
+    // Step model
+    // -----------------------------------------------------------------------
+
+    @Serializable
+    data class WorkflowStep(
+        val toolName: String,
+        val args: Map<String, String>,
+        val description: String,
+    ) {
+        fun toCommand(): String = "$toolName(${args.entries.joinToString { "${it.key}=${it.value}" }})"
+    }
+
+    @Serializable
+    data class WorkflowPlan(
+        val name: String,
+        val triggerPhrase: String,
+        val steps: List<WorkflowStep>,
+    )
+
+    // -----------------------------------------------------------------------
+    // Recording
+    // -----------------------------------------------------------------------
+
+    private var isRecording = false
+    private var recordingName: String? = null
+    private val recordedSteps = mutableListOf<WorkflowStep>()
+
+    fun startRecording(name: String): Boolean {
+        if (isRecording) return false
+        isRecording = true
+        recordingName = name
+        recordedSteps.clear()
+        Timber.i("Recording workflow: %s", name)
+        return true
+    }
+
+    fun recordStep(toolName: String, args: Map<String, String>, description: String) {
+        if (isRecording) {
+            recordedSteps.add(WorkflowStep(toolName, args, description))
+            Timber.d("Recorded step: %s", toolName)
+        }
+    }
+
+    suspend fun stopRecording(triggerPhrase: String): WorkflowEntity? {
+        if (!isRecording) return null
+        isRecording = false
+        if (recordedSteps.isEmpty()) return null
+        val name = recordingName ?: "Unnamed workflow"
+        recordingName = null
+
+        val entity = WorkflowEntity(
+            id = UUID.randomUUID().toString(),
+            name = name,
+            triggerPhrase = triggerPhrase,
+            stepsJson = Json.encodeToString(
+                kotlinx.serialization.builtins.ListSerializer(WorkflowStep.serializer()),
+                recordedSteps.toList()
+            ),
+            isLlmPlanned = false,
+        )
+        workflowDao.insert(entity)
+        Timber.i("Saved workflow '%s' with %d steps", name, recordedSteps.size)
+        recordedSteps.clear()
+        return entity
+    }
+
+    // -----------------------------------------------------------------------
+    // Plan mode
+    // -----------------------------------------------------------------------
+
+    /**
+     * Creates a workflow from an LLM-generated plan.
+     * The plan is scanned by [WorkflowGuard] before persistence.
+     */
+    suspend fun savePlannedWorkflow(plan: WorkflowPlan): WorkflowSaveResult {
+        val scan = WorkflowGuard.scan(plan) { actionExecutor.isKnownTool(it) }
+        if (!scan.isSafe) {
+            Timber.w("Workflow '%s' blocked by guard: %s", plan.name, scan.violations)
+            return WorkflowSaveResult.Blocked(scan.violations)
+        }
+
+        val entity = WorkflowEntity(
+            id = UUID.randomUUID().toString(),
+            name = plan.name,
+            triggerPhrase = plan.triggerPhrase,
+            stepsJson = Json.encodeToString(
+                kotlinx.serialization.builtins.ListSerializer(WorkflowStep.serializer()),
+                plan.steps
+            ),
+            isLlmPlanned = true,
+        )
+        workflowDao.insert(entity)
+        Timber.i("Saved LLM-planned workflow '%s' with %d steps", plan.name, plan.steps.size)
+        return WorkflowSaveResult.Success(entity)
+    }
+
+    /**
+     * Validates a workflow plan without persisting it.
+     * Returns an empty list when safe, or human-readable violation messages.
+     */
+    fun validateWorkflowSteps(
+        name: String,
+        triggerPhrase: String,
+        stepsJson: String,
+    ): List<String> {
+        val steps = try {
+            Json.decodeFromString(
+                kotlinx.serialization.builtins.ListSerializer(WorkflowStep.serializer()),
+                stepsJson,
+            )
+        } catch (e: Exception) {
+            return listOf("Invalid steps JSON: ${e.message}")
+        }
+        val scan = WorkflowGuard.scan(
+            WorkflowPlan(name = name, triggerPhrase = triggerPhrase, steps = steps)
+        ) { actionExecutor.isKnownTool(it) }
+        return if (scan.isSafe) emptyList() else scan.violations
+    }
+
+    /** Saves a workflow from a JSON array of [WorkflowStep] objects. */
+    suspend fun saveWorkflowSteps(
+        name: String,
+        triggerPhrase: String,
+        stepsJson: String,
+    ): WorkflowSaveResult {
+        val steps = try {
+            Json.decodeFromString(
+                kotlinx.serialization.builtins.ListSerializer(WorkflowStep.serializer()),
+                stepsJson,
+            )
+        } catch (e: Exception) {
+            Timber.w(e, "Failed to decode workflow steps JSON")
+            return WorkflowSaveResult.Blocked(listOf("Invalid steps JSON: ${e.message}"))
+        }
+        return savePlannedWorkflow(
+            WorkflowPlan(name = name, triggerPhrase = triggerPhrase, steps = steps)
+        )
+    }
+
+    /** Parses the LLM's workflow plan JSON into a reviewable plan object. */
+    fun parsePlanJson(json: String): WorkflowPlan? = try {
+        Json.decodeFromString(WorkflowPlan.serializer(), json)
+    } catch (e: Exception) {
+        Timber.w(e, "Failed to parse workflow plan JSON")
+        null
+    }
+
+    // -----------------------------------------------------------------------
+    // Replay
+    // -----------------------------------------------------------------------
+
+    /**
+     * Executes a saved workflow. Returns a Flow of step results.
+     * The caller must have already shown the single-confirmation card.
+     */
+    suspend fun executeWorkflow(entity: WorkflowEntity): List<StepResult> {
+        val steps = try {
+            Json.decodeFromString(
+                kotlinx.serialization.builtins.ListSerializer(WorkflowStep.serializer()),
+                entity.stepsJson
+            )
+        } catch (e: Exception) {
+            Timber.e(e, "Failed to decode workflow steps")
+            return listOf(StepResult.Failure("Workflow is corrupted: cannot parse steps"))
+        }
+
+        val scan = WorkflowGuard.scan(
+            WorkflowPlan(entity.name, entity.triggerPhrase, steps)
+        ) { actionExecutor.isKnownTool(it) }
+        if (!scan.isSafe) {
+            Timber.w("Workflow '%s' blocked at execution: %s", entity.name, scan.violations)
+            return listOf(StepResult.Failure("Workflow blocked by security guard: ${scan.message()}"))
+        }
+
+        Timber.i("Executing workflow '%s' — %d steps", entity.name, steps.size)
+        val results = mutableListOf<StepResult>()
+
+        for ((index, step) in steps.withIndex()) {
+            val result = executeStep(step)
+            results.add(result)
+            if (result is StepResult.Failure && result.fatal) {
+                Timber.w("Workflow aborted at step %d: %s", index, result.message)
+                break
+            }
+            kotlinx.coroutines.delay(STEP_DELAY_MS)
+        }
+
+        workflowDao.recordRun(entity.id)
+        return results
+    }
+
+    private suspend fun executeStep(step: WorkflowStep): StepResult {
+        val result: ActionResult = actionExecutor.execute(step.toolName, step.args)
+        return when (result) {
+            is ActionResult.Success -> StepResult.Success(step.description)
+            is ActionResult.Failure -> StepResult.Failure(
+                message = "Step ${step.description} failed: ${result.message}",
+                fatal = false
+            )
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Queries
+    // -----------------------------------------------------------------------
+
+    fun getAllWorkflows(): Flow<List<WorkflowEntity>> = workflowDao.getAllWorkflows()
+
+    suspend fun findWorkflowByName(name: String): WorkflowEntity? = workflowDao.findByName(name)
+
+    suspend fun deleteWorkflow(entity: WorkflowEntity) = workflowDao.delete(entity)
+
+    suspend fun deleteWorkflowByName(name: String): Boolean {
+        val entity = workflowDao.findByName(name) ?: return false
+        workflowDao.delete(entity)
+        return true
+    }
+
+    suspend fun runWorkflowByName(name: String): WorkflowRunResult {
+        val entity = workflowDao.findByName(name)
+            ?: return WorkflowRunResult.NotFound(name)
+        val results = executeWorkflow(entity)
+        return WorkflowRunResult.Completed(entity, results)
+    }
+
+    companion object {
+        private const val STEP_DELAY_MS = 800L // brief pause between steps for UI settle
+    }
+}
+
+sealed interface StepResult {
+    data class Success(val message: String) : StepResult
+    data class Failure(
+        val message: String,
+        val fatal: Boolean = true,
+    ) : StepResult
+}
+
+sealed interface WorkflowSaveResult {
+    data class Success(val entity: WorkflowEntity) : WorkflowSaveResult
+    data class Blocked(val violations: List<String>) : WorkflowSaveResult
+}
+
+sealed interface WorkflowRunResult {
+    data class NotFound(val name: String) : WorkflowRunResult
+    data class Completed(
+        val entity: WorkflowEntity,
+        val results: List<StepResult>,
+    ) : WorkflowRunResult
+}

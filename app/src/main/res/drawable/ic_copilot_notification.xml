@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Simple robot/spark glyph -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,2L13.5,5.5L17,7L13.5,8.5L12,12L10.5,8.5L7,7L10.5,5.5Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M5,12c0,-3.87 3.13,-7 7,-7s7,3.13 7,7v6c0,1.1 -0.9,2 -2,2H7c-1.1,0 -2,-0.9 -2,-2v-6zM7,12v6h10v-6c0,-2.76 -2.24,-5 -5,-5S7,9.24 7,12z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M9,13m-1.2,0a1.2,1.2 0,1.2 1.2,0 1.2,1.2 1.2,1.2 0,1.2 -1.2,0" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M15,13m-1.2,0a1.2,1.2 0,1.2 1.2,0 1.2,1.2 1.2,1.2 0,1.2 -1.2,0" />
+</vector>

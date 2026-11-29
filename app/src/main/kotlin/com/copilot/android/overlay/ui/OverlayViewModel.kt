@@ -1,0 +1,193 @@
+package com.copilot.android.overlay.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.copilot.android.agent.orchestrator.AgentRunner
+import com.copilot.android.core.AgentEvent
+import com.copilot.android.core.ChatMessage
+import com.copilot.android.core.InferenceSource
+import com.copilot.android.core.PendingAction
+import com.copilot.android.core.tts.TtsManager
+import com.copilot.android.data.prefs.CopilotPreferences
+import com.copilot.android.voice.VoiceInputManager
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import timber.log.Timber
+import javax.inject.Inject
+
+/**
+ * ViewModel for the overlay chat panel.
+ * Bridges user input (text + voice) → [AgentRunner] → chat message list & pending actions.
+ */
+@HiltViewModel
+class OverlayViewModel @Inject constructor(
+    private val agentRunner: AgentRunner,
+    private val voiceInputManager: VoiceInputManager,
+    private val ttsManager: TtsManager,
+    preferences: CopilotPreferences,
+) : ViewModel() {
+
+    private val _inFlightUserMessage = MutableStateFlow<ChatMessage?>(null)
+    private val _streamingAgentMessage = MutableStateFlow<ChatMessage?>(null)
+
+    val messages: StateFlow<List<ChatMessage>> = combine(
+        agentRunner.conversationHistory,
+        _inFlightUserMessage,
+        _streamingAgentMessage,
+    ) { history, inFlightUser, streamingAgent ->
+        buildList {
+            addAll(history)
+            if (inFlightUser != null) add(inFlightUser)
+            if (streamingAgent != null) add(streamingAgent)
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val pendingActions: StateFlow<List<PendingAction>> = agentRunner.pendingActions
+    val idleTimeoutSec: Flow<Int> = preferences.overlayIdleTimeoutSec
+
+    private val _isExpanded = MutableStateFlow(false)
+    val isExpanded: StateFlow<Boolean> = _isExpanded.asStateFlow()
+
+    private val _isListening = MutableStateFlow(false)
+    val isListening: StateFlow<Boolean> = _isListening.asStateFlow()
+
+    private val _isSending = MutableStateFlow(false)
+    val isSending: StateFlow<Boolean> = _isSending.asStateFlow()
+
+    private val _errorMessage = MutableStateFlow<String?>(null)
+    val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
+
+    private val _inferenceSource = MutableStateFlow<InferenceSource?>(null)
+    val inferenceSource: StateFlow<InferenceSource?> = _inferenceSource.asStateFlow()
+
+    init {
+        // Voice transcript → agent
+        viewModelScope.launch {
+            voiceInputManager.transcript.collect { transcript ->
+                if (transcript.isNotBlank()) {
+                    sendMessage(transcript)
+                    _isListening.value = false
+                }
+            }
+        }
+
+        // Voice listening state → overlay
+        viewModelScope.launch {
+            voiceInputManager.isListening.collect { listening ->
+                _isListening.value = listening
+                if (listening) expand()
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // User actions
+    // -----------------------------------------------------------------------
+
+    fun sendMessage(text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || _isSending.value) return
+
+        _isSending.value = true
+        _errorMessage.value = null
+        _inFlightUserMessage.value = ChatMessage(text = trimmed, fromUser = true)
+        _streamingAgentMessage.value = ChatMessage(text = "", fromUser = false)
+
+        viewModelScope.launch {
+            try {
+                agentRunner.sendMessage(trimmed).collect { event ->
+                    when (event) {
+                        is AgentEvent.Token -> {
+                            val current = _streamingAgentMessage.value
+                            _streamingAgentMessage.value = (current ?: ChatMessage(text = "", fromUser = false))
+                                .let { it.copy(text = it.text + event.text) }
+                        }
+                        is AgentEvent.ResponseComplete -> {
+                            _inferenceSource.value = event.source
+                            _inFlightUserMessage.value = null
+                            _streamingAgentMessage.value = null
+                            if (event.fullText.isNotBlank()) {
+                                ttsManager.speakIfAuto(event.fullText)
+                            }
+                        }
+                        is AgentEvent.NeedsChoice -> {
+                            val choiceText = buildString {
+                                appendLine(event.question)
+                                event.options.forEachIndexed { i, opt ->
+                                    appendLine("${i + 1}. ${opt.label}${if (opt.detail.isNotBlank()) " — ${opt.detail}" else ""}")
+                                }
+                            }.trim()
+                            val current = _streamingAgentMessage.value
+                            _streamingAgentMessage.value = (current ?: ChatMessage(text = "", fromUser = false))
+                                .copy(text = choiceText)
+                        }
+                        is AgentEvent.NeedsConfirmation -> {
+                            // Confirmation cards are rendered directly from agentRunner.pendingActions.
+                            _inFlightUserMessage.value = null
+                            _streamingAgentMessage.value = null
+                        }
+                        is AgentEvent.Error -> {
+                            Timber.w("Agent error: %s", event.userMessage)
+                            _inFlightUserMessage.value = null
+                            _streamingAgentMessage.value = null
+                            _errorMessage.value = event.userMessage
+                        }
+                        is AgentEvent.ToolCall -> { /* Silent — result appended to ResponseComplete */ }
+                    }
+                }
+            } finally {
+                _inFlightUserMessage.value = null
+                _streamingAgentMessage.value = null
+                _isSending.value = false
+            }
+        }
+    }
+
+    fun confirmAction(actionId: String) {
+        agentRunner.confirmAction(actionId)
+    }
+
+    fun rejectAction(actionId: String) {
+        agentRunner.rejectAction(actionId)
+    }
+
+    fun startNewSession() {
+        _errorMessage.value = null
+        _inFlightUserMessage.value = null
+        _streamingAgentMessage.value = null
+        ttsManager.stop()
+        agentRunner.startNewSession()
+    }
+
+    fun dismissError() {
+        _errorMessage.value = null
+    }
+
+    fun speakMessage(text: String) {
+        if (text.isNotBlank()) ttsManager.speak(text)
+    }
+
+    fun toggleMic() {
+        if (_isListening.value) {
+            voiceInputManager.stopListening()
+        } else {
+            expand()
+            voiceInputManager.startListening()
+        }
+    }
+
+    fun expand() {
+        _isExpanded.value = true
+    }
+
+    fun collapse() {
+        _isExpanded.value = false
+    }
+}

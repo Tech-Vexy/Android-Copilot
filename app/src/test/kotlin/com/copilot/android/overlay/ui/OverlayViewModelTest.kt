@@ -1,0 +1,152 @@
+package com.copilot.android.overlay.ui
+
+import com.copilot.android.agent.orchestrator.AgentRunner
+import com.copilot.android.core.AgentEvent
+import com.copilot.android.core.ChatMessage
+import com.copilot.android.core.InferenceSource
+import com.copilot.android.core.PendingAction
+import com.copilot.android.core.RiskTier
+import com.copilot.android.core.tts.TtsManager
+import com.copilot.android.data.prefs.CopilotPreferences
+import com.copilot.android.voice.VoiceInputManager
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class OverlayViewModelTest {
+
+    private val testDispatcher = UnconfinedTestDispatcher()
+    private lateinit var historyFlow: MutableStateFlow<List<ChatMessage>>
+    private lateinit var pendingActionsFlow: MutableStateFlow<List<PendingAction>>
+    private lateinit var transcriptFlow: MutableSharedFlow<String>
+    private lateinit var listeningFlow: MutableStateFlow<Boolean>
+    private lateinit var agentRunner: AgentRunner
+    private lateinit var voiceInputManager: VoiceInputManager
+    private lateinit var ttsManager: TtsManager
+    private lateinit var preferences: CopilotPreferences
+    private lateinit var viewModel: OverlayViewModel
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+        historyFlow = MutableStateFlow(emptyList())
+        pendingActionsFlow = MutableStateFlow(emptyList())
+        transcriptFlow = MutableSharedFlow(extraBufferCapacity = 4)
+        listeningFlow = MutableStateFlow(false)
+
+        agentRunner = mockk(relaxed = true) {
+            every { conversationHistory } returns historyFlow
+            every { pendingActions } returns pendingActionsFlow
+        }
+        voiceInputManager = mockk(relaxed = true) {
+            every { transcript } returns transcriptFlow
+            every { isListening } returns listeningFlow
+        }
+        ttsManager = mockk(relaxed = true)
+        preferences = mockk {
+            every { overlayIdleTimeoutSec } returns flowOf(30)
+        }
+
+        viewModel = OverlayViewModel(
+            agentRunner = agentRunner,
+            voiceInputManager = voiceInputManager,
+            ttsManager = ttsManager,
+            preferences = preferences,
+        )
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun `sendMessage streams tokens then settles cleanly to persisted history`() = runTest {
+        every { agentRunner.sendMessage("hello") } returns flow {
+            emit(AgentEvent.Token("Hi "))
+            emit(AgentEvent.Token("there"))
+            historyFlow.value = listOf(
+                ChatMessage(text = "hello", fromUser = true),
+                ChatMessage(text = "Hi there", fromUser = false),
+            )
+            emit(AgentEvent.ResponseComplete("Hi there", InferenceSource.ON_DEVICE))
+        }
+
+        viewModel.sendMessage("hello")
+
+        assertEquals(2, viewModel.messages.value.size)
+        assertEquals("Hi there", viewModel.messages.value[1].text)
+        assertEquals(InferenceSource.ON_DEVICE, viewModel.inferenceSource.value)
+        assertFalse(viewModel.isSending.value)
+        verify { ttsManager.speakIfAuto("Hi there") }
+    }
+
+    @Test
+    fun `error event sets dismissible errorMessage even when history emits`() = runTest {
+        every { agentRunner.sendMessage("oops") } returns flow {
+            historyFlow.value = listOf(ChatMessage(text = "oops", fromUser = true))
+            emit(AgentEvent.Error("Network timeout"))
+        }
+
+        viewModel.sendMessage("oops")
+
+        assertEquals("Network timeout", viewModel.errorMessage.value)
+        assertFalse(viewModel.isSending.value)
+
+        viewModel.dismissError()
+        assertNull(viewModel.errorMessage.value)
+    }
+
+    @Test
+    fun `confirmAction and rejectAction delegate to AgentRunner`() = runTest {
+        val action = PendingAction(
+            id = "act-1",
+            toolName = "makeCall",
+            title = "makeCall (+1555)",
+            detail = "phoneNumber=+1555",
+            risk = RiskTier.IRREVERSIBLE,
+            args = mapOf("phoneNumber" to "+1555"),
+        )
+        pendingActionsFlow.value = listOf(action)
+        assertEquals(1, viewModel.pendingActions.value.size)
+
+        viewModel.confirmAction("act-1")
+        verify { agentRunner.confirmAction("act-1") }
+
+        viewModel.rejectAction("act-1")
+        verify { agentRunner.rejectAction("act-1") }
+    }
+
+    @Test
+    fun `startNewSession stops TTS, clears error, and delegates to AgentRunner`() = runTest {
+        every { agentRunner.sendMessage("fail") } returns flow {
+            emit(AgentEvent.Error("boom"))
+        }
+        viewModel.sendMessage("fail")
+        assertTrue(viewModel.errorMessage.value != null)
+
+        viewModel.startNewSession()
+
+        assertNull(viewModel.errorMessage.value)
+        verify { ttsManager.stop() }
+        verify { agentRunner.startNewSession() }
+    }
+}

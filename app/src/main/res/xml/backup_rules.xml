@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Exclude sensitive data from backup -->
+    <exclude domain="sharedpref" path="copilot_prefs.xml" />
+    <exclude domain="database" path="copilot_db" />
+    <exclude domain="file" path="sessions/" />
+    <exclude domain="file" path="wakeword/" />
+</full-backup-content>

@@ -1,0 +1,378 @@
+package com.copilot.android.ui.settings
+
+import android.content.Intent
+import android.provider.Settings
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.copilot.android.core.security.SensitiveAppGuard
+import com.copilot.android.service.CopilotAccessibilityService
+import com.copilot.android.service.CopilotNotificationListenerService
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    onBack: () -> Unit,
+    viewModel: SettingsViewModel = hiltViewModel(),
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val wakeWordEnabled by viewModel.wakeWordEnabled.collectAsState(initial = false)
+    val ttsEnabled by viewModel.ttsEnabled.collectAsState(initial = true)
+    val ttsAuto by viewModel.ttsAuto.collectAsState(initial = false)
+    val overlayLocked by viewModel.overlayLocked.collectAsState(initial = false)
+    val idleTimeoutSec by viewModel.overlayIdleTimeoutSec.collectAsState(initial = 30)
+    val theme by viewModel.theme.collectAsState(initial = "system")
+    val protectedPackages by viewModel.protectedPackages.collectAsState(initial = emptySet())
+
+    var isAccessibilityGranted by remember { mutableStateOf(CopilotAccessibilityService.isConnected) }
+    var isNotificationGranted by remember {
+        mutableStateOf(CopilotNotificationListenerService.isPermissionGranted(context))
+    }
+    var isOverlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                isAccessibilityGranted = CopilotAccessibilityService.isConnected
+                isNotificationGranted = CopilotNotificationListenerService.isPermissionGranted(context)
+                isOverlayGranted = Settings.canDrawOverlays(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Settings") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+            )
+        }
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier.padding(padding),
+            contentPadding = PaddingValues(vertical = 8.dp),
+        ) {
+            // ---- Permissions Status ----
+            item {
+                SettingsSectionHeader("Permissions")
+            }
+            item {
+                PermissionRow(
+                    icon = Icons.Outlined.Accessibility,
+                    title = "Accessibility Service",
+                    isGranted = isAccessibilityGranted,
+                    onFix = {
+                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    }
+                )
+            }
+            item {
+                PermissionRow(
+                    icon = Icons.Outlined.Notifications,
+                    title = "Notification Listener",
+                    isGranted = isNotificationGranted,
+                    onFix = {
+                        context.startActivity(Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"))
+                    }
+                )
+            }
+            item {
+                PermissionRow(
+                    icon = Icons.Outlined.Layers,
+                    title = "Display Over Other Apps",
+                    isGranted = isOverlayGranted,
+                    onFix = {
+                        val intent = Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            android.net.Uri.parse("package:${context.packageName}")
+                        )
+                        context.startActivity(intent)
+                    }
+                )
+            }
+
+            // ---- Voice ----
+            item { SettingsSectionHeader("Voice") }
+            item {
+                SwitchSettingRow(
+                    icon = Icons.Outlined.RecordVoiceOver,
+                    title = "Wake Word Detection",
+                    subtitle = "Say 'Hey Copilot' from any screen. Uses microphone continuously.",
+                    checked = wakeWordEnabled,
+                    onToggle = viewModel::setWakeWordEnabled,
+                )
+            }
+            item {
+                SwitchSettingRow(
+                    icon = Icons.Outlined.VolumeUp,
+                    title = "Voice Responses",
+                    subtitle = "Agent responses are spoken aloud",
+                    checked = ttsEnabled,
+                    onToggle = viewModel::setTtsEnabled,
+                )
+            }
+            item {
+                SwitchSettingRow(
+                    icon = Icons.Outlined.AutoMode,
+                    title = "Auto-speak All Responses",
+                    subtitle = "Speak every response without tapping the speaker icon",
+                    checked = ttsAuto,
+                    onToggle = viewModel::setTtsAuto,
+                    enabled = ttsEnabled,
+                )
+            }
+
+            // ---- Overlay ----
+            item { SettingsSectionHeader("Overlay") }
+            item {
+                SwitchSettingRow(
+                    icon = Icons.Outlined.PushPin,
+                    title = "Lock Overlay Position",
+                    subtitle = "Prevent accidental dragging of the bubble",
+                    checked = overlayLocked,
+                    onToggle = viewModel::setOverlayLocked,
+                )
+            }
+            item {
+                val timeouts = listOf(15 to "15 seconds", 30 to "30 seconds", 60 to "60 seconds", 0 to "Never")
+                var timeoutExpanded by remember { mutableStateOf(false) }
+                Box {
+                    ListItem(
+                        headlineContent = { Text("Auto-collapse After Idle") },
+                        supportingContent = {
+                            Text(timeouts.firstOrNull { it.first == idleTimeoutSec }?.second ?: "${idleTimeoutSec}s")
+                        },
+                        leadingContent = { Icon(Icons.Outlined.Timer, null) },
+                        modifier = Modifier.clickable { timeoutExpanded = true },
+                    )
+                    DropdownMenu(
+                        expanded = timeoutExpanded,
+                        onDismissRequest = { timeoutExpanded = false },
+                    ) {
+                        timeouts.forEach { (sec, label) ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                onClick = {
+                                    viewModel.setOverlayIdleTimeoutSec(sec)
+                                    timeoutExpanded = false
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
+            // ---- Appearance ----
+            item { SettingsSectionHeader("Appearance") }
+            item {
+                val themes = listOf("system" to "Follow system", "light" to "Light", "dark" to "Dark")
+                var expanded by remember { mutableStateOf(false) }
+                ListItem(
+                    headlineContent = { Text("Theme") },
+                    supportingContent = { Text(themes.firstOrNull { it.first == theme }?.second ?: "System") },
+                    leadingContent = { Icon(Icons.Outlined.Palette, null) },
+                    modifier = Modifier.clickable { expanded = true },
+                )
+                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    themes.forEach { (key, label) ->
+                        DropdownMenuItem(
+                            text = { Text(label) },
+                            onClick = {
+                                viewModel.setTheme(key)
+                                expanded = false
+                            },
+                        )
+                    }
+                }
+            }
+
+            // ---- Privacy Shield ----
+            item { SettingsSectionHeader("Privacy Shield") }
+            item {
+                PrivacyShieldSection(
+                    customPackages = protectedPackages,
+                    builtInCount = SensitiveAppGuard.defaultProtectedPackages.size,
+                    onAdd = viewModel::addProtectedPackage,
+                    onRemove = viewModel::removeProtectedPackage,
+                )
+            }
+
+            // ---- About ----
+            item { SettingsSectionHeader("About") }
+            item {
+                ListItem(
+                    headlineContent = { Text("Android Copilot") },
+                    supportingContent = { Text("Version 1.0.0 — Kotlin + ADK 1.0 + Firebase AI Logic") },
+                    leadingContent = { Icon(Icons.Outlined.Info, null) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrivacyShieldSection(
+    customPackages: Set<String>,
+    builtInCount: Int,
+    onAdd: (String) -> Unit,
+    onRemove: (String) -> Unit,
+) {
+    var showAddDialog by remember { mutableStateOf(false) }
+    var packageInput by remember { mutableStateOf("") }
+
+    Column {
+        ListItem(
+            headlineContent = { Text("Shield sensitive apps") },
+            supportingContent = {
+                Text("Built-in protected apps: $builtInCount • Custom: ${customPackages.size}")
+            },
+            leadingContent = { Icon(Icons.Outlined.Lock, contentDescription = null) },
+        )
+
+        if (customPackages.isEmpty()) {
+            Text(
+                text = "No custom packages. Banking, SIM toolkit, 2FA, and wallet apps are protected automatically.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        } else {
+            customPackages.sorted().forEach { packageName ->
+                ListItem(
+                    headlineContent = { Text(packageName) },
+                    supportingContent = { Text("Protected from screen reading, screenshots, and notifications") },
+                    leadingContent = { Icon(Icons.Outlined.Lock, contentDescription = null) },
+                    trailingContent = {
+                        IconButton(onClick = { onRemove(packageName) }) {
+                            Icon(Icons.Outlined.Delete, contentDescription = "Remove protection")
+                        }
+                    },
+                )
+            }
+        }
+
+        TextButton(
+            onClick = {
+                packageInput = ""
+                showAddDialog = true
+            },
+            modifier = Modifier.padding(start = 8.dp),
+        ) {
+            Text("Add protected package")
+        }
+    }
+
+    if (showAddDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddDialog = false },
+            title = { Text("Protect package") },
+            text = {
+                OutlinedTextField(
+                    value = packageInput,
+                    onValueChange = { packageInput = it },
+                    label = { Text("Package name") },
+                    supportingText = { Text("Example: com.example.bank") },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (packageInput.isNotBlank()) {
+                            onAdd(packageInput)
+                            showAddDialog = false
+                        }
+                    },
+                    enabled = packageInput.isNotBlank(),
+                ) {
+                    Text("Add")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SettingsSectionHeader(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+    )
+}
+
+@Composable
+private fun PermissionRow(
+    icon: ImageVector,
+    title: String,
+    isGranted: Boolean,
+    onFix: () -> Unit,
+) {
+    ListItem(
+        headlineContent = { Text(title) },
+        supportingContent = {
+            Text(if (isGranted) "Granted" else "Not granted — tap to fix")
+        },
+        leadingContent = { Icon(icon, null) },
+        trailingContent = {
+            if (isGranted) {
+                Icon(Icons.Outlined.CheckCircle, contentDescription = "Granted",
+                    tint = MaterialTheme.colorScheme.tertiary)
+            } else {
+                TextButton(onClick = onFix) { Text("Fix") }
+            }
+        },
+    )
+}
+
+@Composable
+private fun SwitchSettingRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onToggle: (Boolean) -> Unit,
+    enabled: Boolean = true,
+) {
+    ListItem(
+        headlineContent = { Text(title) },
+        supportingContent = { Text(subtitle) },
+        leadingContent = { Icon(icon, null) },
+        trailingContent = {
+            Switch(
+                checked = checked,
+                onCheckedChange = onToggle,
+                enabled = enabled,
+            )
+        },
+        modifier = Modifier.clickable(enabled = enabled) { onToggle(!checked) },
+    )
+}

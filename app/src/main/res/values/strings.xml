@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Android Copilot</string>
+    <string name="accessibility_service_label">Android Copilot</string>
+    <string name="accessibility_service_description">Android Copilot uses accessibility features to read screen content and automate device actions on your behalf. It only acts when you explicitly request an action.</string>
+    <string name="accessibility_service_summary">Screen reading and UI automation for voice commands</string>
+    <string name="notification_listener_label">Android Copilot Notifications</string>
+    <string name="tile_label">Copilot</string>
+</resources>

@@ -1,0 +1,77 @@
+package com.copilot.android
+
+import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.os.Build
+import com.copilot.android.core.security.SensitiveAppGuard
+import com.copilot.android.data.prefs.CopilotPreferences
+import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import timber.log.Timber
+import javax.inject.Inject
+
+@HiltAndroidApp
+class CopilotApplication : Application() {
+
+    @Inject
+    lateinit var preferences: CopilotPreferences
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    override fun onCreate() {
+        super.onCreate()
+        initTimber()
+        createNotificationChannels()
+        syncProtectedPackages()
+    }
+
+    private fun initTimber() {
+        if (BuildConfig.DEBUG) {
+            Timber.plant(RedactingDebugTree())
+        } else {
+            Timber.plant(RedactingCrashTree())
+        }
+    }
+
+    private fun createNotificationChannels() {
+        val manager = getSystemService(NotificationManager::class.java)
+
+        // Persistent foreground service channel
+        val serviceChannel = NotificationChannel(
+            CHANNEL_SERVICE,
+            "Android Copilot",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Keeps Android Copilot running in the background"
+            setShowBadge(false)
+        }
+
+        // Agent response / action channel
+        val agentChannel = NotificationChannel(
+            CHANNEL_AGENT,
+            "Copilot Responses",
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = "Agent responses and action confirmations"
+        }
+
+        manager.createNotificationChannels(listOf(serviceChannel, agentChannel))
+    }
+
+    private fun syncProtectedPackages() {
+        appScope.launch {
+            preferences.protectedPackages.collect { packages ->
+                SensitiveAppGuard.setCustomProtectedPackages(packages)
+            }
+        }
+    }
+
+    companion object {
+        const val CHANNEL_SERVICE = "copilot_service"
+        const val CHANNEL_AGENT = "copilot_agent"
+    }
+}
