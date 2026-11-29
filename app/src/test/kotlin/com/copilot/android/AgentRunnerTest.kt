@@ -16,7 +16,6 @@ import com.copilot.android.data.db.WorkflowEntity
 import com.copilot.android.data.prefs.CopilotPreferences
 import io.mockk.coEvery
 import io.mockk.coVerify
-import io.mockk.eq
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,7 +59,7 @@ class AgentRunnerTest {
 
         preferences = mockk {
             every { currentSessionId } returns flowOf("test-session")
-            coEvery { setCurrentSessionId(any()) } returns Unit
+            coEvery { setCurrentSessionId(any()) } returns mockk()
         }
 
         actionExecutor = mockk {
