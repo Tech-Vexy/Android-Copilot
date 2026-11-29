@@ -5,7 +5,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import javax.inject.Inject
@@ -38,7 +39,7 @@ class WakeWordDetector @Inject constructor(
             scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         }
         prefsJob = scope.launch {
-            preferences.isWakeWordEnabled.first { enabled ->
+            preferences.isWakeWordEnabled.collect { enabled ->
                 if (enabled) {
                     Timber.i("WakeWordDetector: enabled but no model bundled — detection inactive")
                 } else {
