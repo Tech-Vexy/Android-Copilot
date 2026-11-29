@@ -58,6 +58,8 @@ class VoiceInputManagerTest {
 
         // Simulate STT firing onResults
         manager.startListening()
+        // Let the transcript collector start before the emit (SharedFlow has no replay)
+        testScheduler.advanceUntilIdle()
         // User spoke
         fakeListener.onReadyForSpeech(Bundle())
         val results = mockk<Bundle> {
