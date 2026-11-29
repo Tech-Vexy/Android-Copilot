@@ -64,6 +64,10 @@ android {
         }
     }
 
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+
     // KSP generated sources for Room and AppSearch
     sourceSets {
         getByName("main").kotlin.srcDirs("build/generated/ksp/main/kotlin")
@@ -122,6 +126,7 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.mockk)
     testImplementation(libs.coroutines.test)
+    testImplementation(libs.json)
 
     // Instrumented tests
     androidTestImplementation(libs.junit.ext)

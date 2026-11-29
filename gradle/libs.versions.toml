@@ -21,6 +21,7 @@ junit-ext = "1.2.1"
 espresso = "3.6.1"
 mockk = "1.13.12"
 coroutines-test = "1.9.0"
+json = "20250107"
 kotlinx-serialization = "1.7.3"
 
 [libraries]
@@ -69,6 +70,7 @@ compose-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-test-mani
 mockk = { group = "io.mockk", name = "mockk", version.ref = "mockk" }
 mockk-android = { group = "io.mockk", name = "mockk-android", version.ref = "mockk" }
 coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines-test" }
+json = { group = "org.json", name = "json", version.ref = "json" }
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
 
 [plugins]

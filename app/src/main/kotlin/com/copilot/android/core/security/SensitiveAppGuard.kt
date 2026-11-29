@@ -66,7 +66,7 @@ object SensitiveAppGuard {
     )
 
     private val otpKeywordPattern = Regex(
-        """\b(otp|verification|passcode|security code|one-time|2fa|auth code|login code)\b""",
+        """\b(otp|verification|passcode|security code|one-time|2fa|auth code|login code|code)\b""",
         RegexOption.IGNORE_CASE,
     )
     private val otpDigitsPattern = Regex("""\b\d{4,8}\b""")

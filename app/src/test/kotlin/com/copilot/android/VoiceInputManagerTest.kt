@@ -60,8 +60,9 @@ class VoiceInputManagerTest {
         manager.startListening()
         // User spoke
         fakeListener.onReadyForSpeech(Bundle())
-        val results = Bundle().apply {
-            putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("call mum"))
+        val results = mockk<Bundle> {
+            every { getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) } returns
+                arrayListOf("call mum")
         }
         fakeListener.onResults(results)
 
