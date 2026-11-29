@@ -8,7 +8,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.ai.InferenceMode
 import com.google.firebase.ai.OnDeviceConfig
 import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.content
+import com.google.firebase.ai.type.Content
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import timber.log.Timber
@@ -42,9 +42,7 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
         userPrompt: String,
     ): InferenceResult {
         return try {
-            val response = model.generateContent(
-                content("user") { addText("$systemPrompt\n\n$userPrompt") }
-            )
+            val response = model.generateContent(userContent("$systemPrompt\n\n$userPrompt"))
             val text = response.text ?: return InferenceResult.Failure("Empty response from model")
             val source = response.inferenceSource.toAppSource()
             Timber.d("Inference complete source=%s chars=%d", source, text.length)
@@ -62,9 +60,7 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
         try {
             var accumulated = ""
             var source = InferenceSource.CLOUD
-            model.generateContentStream(
-                content("user") { addText("$systemPrompt\n\n$userPrompt") }
-            ).collect { chunk ->
+            model.generateContentStream(userContent("$systemPrompt\n\n$userPrompt")).collect { chunk ->
                 source = chunk.inferenceSource.toAppSource()
                 val token = chunk.text ?: return@collect
                 accumulated += token
@@ -79,18 +75,20 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
 
     override suspend fun describeImage(image: Bitmap, prompt: String): String? {
         return try {
-            val response = model.generateContent(
-                content("user") {
-                    addImage(image)
-                    addText(prompt)
-                }
-            )
-            response.text
+            val content = Content.Builder()
+                .setRole("user")
+                .addImage(image)
+                .addText(prompt)
+                .build()
+            model.generateContent(content).text
         } catch (e: Exception) {
             Timber.w(e, "Image description failed")
             null
         }
     }
+
+    private fun userContent(text: String): Content =
+        Content.Builder().setRole("user").addText(text).build()
 
     private fun com.google.firebase.ai.InferenceSource.toAppSource(): InferenceSource =
         when (this) {
