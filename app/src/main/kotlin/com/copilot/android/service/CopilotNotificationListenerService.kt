@@ -1,12 +1,12 @@
 package com.copilot.android.service
 
 import android.app.Notification
+import android.app.RemoteInput
 import android.content.ComponentName
 import android.content.Context
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
-import androidx.core.app.RemoteInput
 import com.copilot.android.core.NotificationSummary
 import com.copilot.android.core.context.DeviceContextProvider
 import com.copilot.android.core.context.DeviceContextSnapshot

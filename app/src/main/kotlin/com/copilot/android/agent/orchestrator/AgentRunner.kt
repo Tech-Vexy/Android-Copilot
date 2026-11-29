@@ -223,9 +223,9 @@ class AgentRunner @Inject constructor(
     // Action extraction & dispatch
     // -----------------------------------------------------------------------
 
-    private data class ModelAction(val toolName: String, val args: Map<String, String>)
+    internal data class ModelAction(val toolName: String, val args: Map<String, String>)
 
-    private data class ExtractionResult(
+    internal data class ExtractionResult(
         val cleanedText: String,
         val actions: List<ModelAction>,
     )
@@ -552,7 +552,7 @@ class AgentRunner @Inject constructor(
             """(?i)^(no|nope|cancel|stop|reject|don't|do not|never mind|nevermind)[.! ]*$"""
         )
 
-        private const val COPILOT_PERSONA = """
+        private val COPILOT_PERSONA = """
 You are Android Copilot, a helpful, proactive AI assistant living on the user's Android device.
 
 Capabilities:

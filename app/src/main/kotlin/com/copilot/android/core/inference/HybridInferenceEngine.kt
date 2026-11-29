@@ -1,3 +1,5 @@
+@file:OptIn(com.google.firebase.ai.type.PublicPreviewAPI::class)
+
 package com.copilot.android.core.inference
 
 import android.graphics.Bitmap

@@ -165,7 +165,7 @@ class DeviceContextProvider @Inject constructor(
                 else -> DeviceContextSnapshot.RingerMode.UNKNOWN
             }
 
-            val dnd = Settings.Global.getInt(appContext.contentResolver, Settings.Global.ZEN_MODE, 0) != 0
+            val dnd = Settings.Global.getInt(appContext.contentResolver, "zen_mode", 0) != 0
             val airplane = Settings.Global.getInt(appContext.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1
 
             val btEnabled = try {
