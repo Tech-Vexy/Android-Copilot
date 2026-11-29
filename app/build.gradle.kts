@@ -114,9 +114,6 @@ dependencies {
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.ai)
 
-    // ONNX Runtime — wake word model inference
-    implementation(libs.onnx.runtime)
-
     // Utilities
     implementation(libs.timber)
     implementation(libs.coil.compose)

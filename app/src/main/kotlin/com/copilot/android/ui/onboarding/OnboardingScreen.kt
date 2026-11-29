@@ -281,7 +281,7 @@ private fun onboardingSteps(): List<OnboardingStep> = listOf(
     OnboardingStep(
         title = "Hey Copilot — Wake Word",
         description = "Say 'Hey Copilot' from any screen to activate voice mode hands-free.",
-        whyExplanation = "Uses on-device ONNX model — no audio leaves your device. Note: continuous microphone access has a battery impact.",
+        whyExplanation = "Wake-word detection runs entirely on-device. Note: continuous microphone access has a battery impact.",
         icon = Icons.Outlined.RecordVoiceOver,
         primaryLabel = "Enable Wake Word",
         isSkippable = true,

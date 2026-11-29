@@ -13,8 +13,6 @@ coroutines = "1.9.0"
 # Firebase
 google-services = "4.4.2"
 firebase-bom = "33.7.0"
-# ONNX Runtime for wake word
-onnx-runtime = "1.19.2"
 # Misc
 timber = "5.0.1"
 coil = "2.7.0"
@@ -59,8 +57,6 @@ coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutin
 # Firebase
 firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebase-bom" }
 firebase-ai = { group = "com.google.firebase", name = "firebase-ai", version = "18.1.0" }
-# ONNX Runtime (wake word)
-onnx-runtime = { group = "com.microsoft.onnxruntime", name = "onnxruntime-android", version.ref = "onnx-runtime" }
 # Misc
 timber = { group = "com.jakewharton.timber", name = "timber", version.ref = "timber" }
 coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coil" }
