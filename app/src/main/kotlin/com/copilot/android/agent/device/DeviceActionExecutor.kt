@@ -19,20 +19,12 @@ import javax.inject.Singleton
  * perform binder / ContentResolver / AudioManager calls.
  */
 @Singleton
-class DeviceActionExecutor private constructor(
+class DeviceActionExecutor @Inject constructor(
     private val systemSettingsTools: SystemSettingsTools,
     private val contactsTools: ContactsCallsSmsTools,
     private val mediaNotificationTools: MediaNotificationTools,
     private val contentAgent: ContentAgent?,
 ) {
-    @Inject
-    constructor(
-        systemSettingsTools: SystemSettingsTools,
-        contactsTools: ContactsCallsSmsTools,
-        mediaNotificationTools: MediaNotificationTools,
-        contentAgent: ContentAgent,
-    ) : this(systemSettingsTools, contactsTools, mediaNotificationTools, contentAgent as ContentAgent?)
-
     constructor(
         systemSettingsTools: SystemSettingsTools,
         contactsTools: ContactsCallsSmsTools,
