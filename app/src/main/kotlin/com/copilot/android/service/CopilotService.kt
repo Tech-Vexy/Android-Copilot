@@ -19,6 +19,7 @@ import com.copilot.android.R
 import com.copilot.android.core.context.DeviceContextProvider
 import com.copilot.android.overlay.OverlayManager
 import com.copilot.android.ui.MainActivity
+import com.copilot.android.voice.WakeWordDetector
 import dagger.hilt.android.AndroidEntryPoint
 import timber.log.Timber
 import javax.inject.Inject
