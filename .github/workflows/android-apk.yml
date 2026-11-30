@@ -32,12 +32,20 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Prepare Firebase config
+        id: firebase-config
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "configured=true" >> "$GITHUB_OUTPUT"
           else
+            if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+              echo "The GOOGLE_SERVICES_JSON repository secret is required for release builds." >&2
+              exit 1
+            fi
+            echo "configured=false" >> "$GITHUB_OUTPUT"
             cat > app/google-services.json <<'JSON'
           {
             "project_info": {
@@ -71,16 +79,46 @@ jobs:
           JSON
           fi
 
+          python3 - <<'PY'
+          import json
+
+          with open("app/google-services.json", encoding="utf-8") as config_file:
+              config = json.load(config_file)
+
+          package_names = {
+              client.get("client_info", {}).get("android_client_info", {}).get("package_name")
+              for client in config.get("client", [])
+          }
+          if "com.copilot.android" not in package_names:
+              raise SystemExit("Firebase config does not contain package com.copilot.android")
+          PY
+
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --stacktrace
 
-      - name: Build ABI-specific debug APKs
+      - name: Build ABI-specific release APKs
+        if: steps.firebase-config.outputs.configured == 'true'
+        run: ./gradlew assembleRelease --stacktrace
+
+      - name: Build ABI-specific debug APKs for pull requests without secrets
+        if: steps.firebase-config.outputs.configured == 'false'
         run: ./gradlew assembleDebug --stacktrace
 
-      - name: Upload APK artifacts
+      - name: Upload release APK artifacts
+        if: steps.firebase-config.outputs.configured == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: android-copilot-apks-${{ github.sha }}
+          name: android-copilot-release-apks-${{ github.sha }}
+          path: |
+            app/build/outputs/apk/release/app-armeabi-v7a-release.apk
+            app/build/outputs/apk/release/app-arm64-v8a-release.apk
+          if-no-files-found: error
+
+      - name: Upload debug APK artifacts
+        if: steps.firebase-config.outputs.configured == 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-copilot-debug-apks-${{ github.sha }}
           path: |
             app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk
             app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
