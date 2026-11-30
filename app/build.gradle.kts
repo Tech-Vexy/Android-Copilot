@@ -118,6 +118,9 @@ dependencies {
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.ai)
 
+    // Google Play services (fused location provider)
+    implementation(libs.play.services.location)
+
     // Utilities
     implementation(libs.timber)
     implementation(libs.coil.compose)

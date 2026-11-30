@@ -5,7 +5,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 
-/** Deterministic fake used in unit tests. */
+/** Deterministic fake used in unit tests only — never shipped in the app. */
 class FakeInferenceEngine(
     private val scriptedResponse: String = "OK",
     private val source: InferenceSource = InferenceSource.ON_DEVICE,
