@@ -58,6 +58,13 @@ class OverlayViewModel @Inject constructor(
     private val _isListening = MutableStateFlow(false)
     val isListening: StateFlow<Boolean> = _isListening.asStateFlow()
 
+    /**
+     * Live partial transcription text to show in the input field while the user
+     * is still speaking. Empty when not listening.
+     */
+    val partialTranscript: StateFlow<String> = voiceInputManager.partialTranscript
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+
     private val _isSending = MutableStateFlow(false)
     val isSending: StateFlow<Boolean> = _isSending.asStateFlow()
 

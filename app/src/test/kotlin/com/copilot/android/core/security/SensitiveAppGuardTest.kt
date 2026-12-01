@@ -32,6 +32,32 @@ class SensitiveAppGuardTest {
     }
 
     @Test
+    fun `bulk custom packages are normalized and replace the previous set`() {
+        SensitiveAppGuard.setCustomProtectedPackages(
+            setOf("  COM.Example.Bank ", "", "Com.Example.Wallet"),
+        )
+
+        assertEquals(setOf("com.example.bank", "com.example.wallet"), SensitiveAppGuard.customPackages())
+        assertTrue(SensitiveAppGuard.isProtected("COM.EXAMPLE.BANK"))
+
+        SensitiveAppGuard.setCustomProtectedPackages(setOf("com.example.payments"))
+
+        assertEquals(setOf("com.example.payments"), SensitiveAppGuard.customPackages())
+        assertFalse(SensitiveAppGuard.isProtected("com.example.bank"))
+    }
+
+    @Test
+    fun `custom package snapshots do not change after later updates`() {
+        SensitiveAppGuard.addProtectedPackage("com.example.bank")
+        val snapshot = SensitiveAppGuard.customPackages()
+
+        SensitiveAppGuard.addProtectedPackage("com.example.wallet")
+
+        assertEquals(setOf("com.example.bank"), snapshot)
+        assertEquals(setOf("com.example.bank", "com.example.wallet"), SensitiveAppGuard.customPackages())
+    }
+
+    @Test
     fun `flag secure blocks even unknown packages`() {
         val decision = SensitiveAppGuard.evaluate("com.example.app", isFlagSecure = true)
         assertTrue(decision.isBlocked)

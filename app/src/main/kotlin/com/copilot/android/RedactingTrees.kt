@@ -23,7 +23,7 @@ class RedactingCrashTree : Timber.Tree() {
 
 private val PHONE_REGEX = Regex("""\+?[\d\s\-().]{7,15}""")
 private val CONTACT_TAG_REGEX = Regex("""\[contact:[^\]]+]""")
-private val SMS_BODY_REGEX = Regex("""(sms_body|message_body)=[^&\s]+""")
+private val SMS_BODY_REGEX = Regex("""(sms_body|message_body)=[^&]*""")
 
 fun String.redactPii(): String = this
     .replace(PHONE_REGEX, "[PHONE]")

@@ -68,6 +68,7 @@ data class PendingAction(
     val detail: String,
     val risk: RiskTier,
     val args: Map<String, String>,
+    val createdAt: Long = System.currentTimeMillis(),
 ) {
     fun requiresConfirmation(): Boolean = risk != RiskTier.SAFE
 }

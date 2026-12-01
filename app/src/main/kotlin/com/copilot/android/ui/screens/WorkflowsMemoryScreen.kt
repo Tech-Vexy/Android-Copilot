@@ -2,6 +2,7 @@ package com.copilot.android.ui.screens
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -14,10 +15,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.copilot.android.data.db.MemoryEntity
 import com.copilot.android.data.db.WorkflowEntity
+import com.copilot.android.ui.theme.glassBackground
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -32,6 +36,8 @@ fun WorkflowsMemoryScreen(
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var workflowToRun by remember { mutableStateOf<WorkflowEntity?>(null) }
+    var workflowToDelete by remember { mutableStateOf<WorkflowEntity?>(null) }
+    var memoryToDelete by remember { mutableStateOf<MemoryEntity?>(null) }
     var confirmClearMemories by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -43,9 +49,11 @@ fun WorkflowsMemoryScreen(
     }
 
     Scaffold(
+        containerColor = Color.Transparent,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 title = { Text("Workflows & Memory") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -68,7 +76,8 @@ fun WorkflowsMemoryScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
+                .padding(padding)
+                .glassBackground(),
         ) {
             TabRow(selectedTabIndex = selectedTab) {
                 Tab(
@@ -94,12 +103,12 @@ fun WorkflowsMemoryScreen(
                     workflows = workflows,
                     isRunning = isRunning,
                     onRun = { workflowToRun = it },
-                    onDelete = viewModel::deleteWorkflow,
+                    onDelete = { workflowToDelete = it },
                 )
             } else {
                 MemoriesTab(
                     memories = memories,
-                    onDelete = viewModel::deleteMemory,
+                    onDelete = { memoryToDelete = it },
                 )
             }
         }
@@ -127,6 +136,30 @@ fun WorkflowsMemoryScreen(
                     Text("Cancel")
                 }
             },
+        )
+    }
+
+    workflowToDelete?.let { entity ->
+        ConfirmDeleteDialog(
+            title = "Delete workflow '${entity.name}'?",
+            message = "This cannot be undone.",
+            onConfirm = {
+                viewModel.deleteWorkflow(entity)
+                workflowToDelete = null
+            },
+            onDismiss = { workflowToDelete = null },
+        )
+    }
+
+    memoryToDelete?.let { entity ->
+        ConfirmDeleteDialog(
+            title = "Forget this memory?",
+            message = "Copilot will no longer remember '${entity.summary}'.",
+            onConfirm = {
+                viewModel.deleteMemory(entity)
+                memoryToDelete = null
+            },
+            onDismiss = { memoryToDelete = null },
         )
     }
 
@@ -169,6 +202,7 @@ private fun WorkflowsTab(
         EmptyState(
             title = "No saved workflows yet",
             subtitle = "Ask Copilot in the overlay to save a routine, like \"Save a morning workflow that lowers volume and opens Spotify\".",
+            icon = Icons.Outlined.Route,
         )
         return
     }
@@ -223,6 +257,7 @@ private fun MemoriesTab(
         EmptyState(
             title = "No remembered preferences yet",
             subtitle = "As you chat with Copilot, durable preferences (like favourite contacts or quiet hours) appear here.",
+            icon = Icons.Outlined.Psychology,
         )
         return
     }
@@ -266,7 +301,36 @@ private fun MemoriesTab(
 }
 
 @Composable
-private fun EmptyState(title: String, subtitle: String) {
+private fun ConfirmDeleteDialog(
+    title: String,
+    message: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { Text(message) },
+        confirmButton = {
+            TextButton(
+                onClick = onConfirm,
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error,
+                ),
+            ) {
+                Text("Delete")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+@Composable
+private fun EmptyState(title: String, subtitle: String, icon: ImageVector) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -277,6 +341,19 @@ private fun EmptyState(title: String, subtitle: String) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            Surface(
+                modifier = Modifier.size(64.dp),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.padding(16.dp),
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
             Text(title, style = MaterialTheme.typography.titleMedium)
             Text(
                 text = subtitle,

@@ -1,7 +1,9 @@
 package com.copilot.android.overlay
 
+import android.app.Application
 import android.content.Context
 import android.graphics.PixelFormat
+import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
 import android.view.Gravity
@@ -13,13 +15,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.compositionContext
+import androidx.lifecycle.HasDefaultViewModelProviderFactory
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.lifecycle.viewmodel.CreationExtras
+import androidx.lifecycle.viewmodel.MutableCreationExtras
+import androidx.lifecycle.viewmodel.SavedStateHandleSupport
 import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
@@ -54,7 +61,7 @@ import kotlin.math.roundToInt
 class OverlayManager @Inject constructor(
     @ApplicationContext private val context: Context,
     private val preferences: CopilotPreferences,
-) : LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
+) : LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner, HasDefaultViewModelProviderFactory {
 
     // -----------------------------------------------------------------------
     // Lifecycle plumbing (Compose requires a LifecycleOwner)
@@ -66,6 +73,15 @@ class OverlayManager @Inject constructor(
 
     override val lifecycle: Lifecycle get() = lifecycleRegistry
     override val viewModelStore = ViewModelStore()
+    override val defaultViewModelProviderFactory: ViewModelProvider.Factory =
+        ViewModelProvider.NewInstanceFactory()
+    override val defaultViewModelCreationExtras: CreationExtras
+        get() = MutableCreationExtras().apply {
+            this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] =
+                context.applicationContext as Application
+            this[SavedStateHandleSupport.SAVED_STATE_REGISTRY_OWNER_KEY] = this@OverlayManager
+            this[SavedStateHandleSupport.VIEW_MODEL_STORE_OWNER_KEY] = this@OverlayManager
+        }
     override val savedStateRegistry: SavedStateRegistry
         get() = savedStateRegistryController.savedStateRegistry
 
@@ -173,9 +189,17 @@ class OverlayManager @Inject constructor(
             params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
             @Suppress("DEPRECATION")
             params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+            // Glassmorphism: blur whatever is behind the panel (Android 12+).
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                params.flags = params.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+                params.blurBehindRadius = BLUR_BEHIND_RADIUS
+            }
         } else {
             params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
             params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL.inv()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                params.flags = params.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+            }
         }
         composeView?.let { view ->
             if (isAttached) {
@@ -273,5 +297,10 @@ class OverlayManager @Inject constructor(
         val maxY = (metrics.heightPixels - 160).coerceAtLeast(0)
         params.x = targetX.coerceIn(0, maxX)
         params.y = targetY.coerceIn(0, maxY)
+    }
+
+    private companion object {
+        /** Backdrop blur radius for the expanded glass panel (API 31+). */
+        const val BLUR_BEHIND_RADIUS = 48
     }
 }

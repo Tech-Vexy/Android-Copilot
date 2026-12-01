@@ -3,7 +3,9 @@ package com.copilot.android.ui.screens
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
@@ -14,6 +16,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -26,6 +30,9 @@ import com.copilot.android.R
 import com.copilot.android.service.CopilotAccessibilityService
 import com.copilot.android.service.CopilotNotificationListenerService
 import com.copilot.android.service.CopilotService
+import com.copilot.android.ui.theme.glassBackground
+import com.copilot.android.ui.theme.glassBorderColor
+import com.copilot.android.ui.theme.glassCardColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,8 +69,10 @@ fun HomeScreen(
     }
 
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 title = {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -87,17 +96,22 @@ fun HomeScreen(
     ) { padding ->
         val readyCount = listOf(hasOverlayPermission, isAccessibilityActive, isNotificationActive).count { it }
 
-        LazyColumn(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
+                .padding(padding)
+                .glassBackground(),
+        ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 20.dp, top = 12.dp, end = 20.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item {
                 Card(
                     shape = RoundedCornerShape(28.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                    colors = glassCardColors(),
+                    border = BorderStroke(1.dp, glassBorderColor()),
                 ) {
                     Column(
                         modifier = Modifier.padding(20.dp),
@@ -192,7 +206,11 @@ fun HomeScreen(
             }
 
             item {
-                Card(shape = RoundedCornerShape(24.dp)) {
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = glassCardColors(),
+                    border = BorderStroke(1.dp, glassBorderColor()),
+                ) {
                     Column(
                         modifier = Modifier.padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -213,11 +231,35 @@ fun HomeScreen(
                             progress = { readyCount / 3f },
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        StatusRow("Overlay permission", hasOverlayPermission)
+                        StatusRow(
+                            label = "Overlay permission",
+                            isActive = hasOverlayPermission,
+                            onClick = {
+                                val intent = Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:${context.packageName}"),
+                                )
+                                context.startActivity(intent)
+                            },
+                        )
                         HorizontalDivider()
-                        StatusRow("Accessibility service", isAccessibilityActive)
+                        StatusRow(
+                            label = "Accessibility service",
+                            isActive = isAccessibilityActive,
+                            onClick = {
+                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                            },
+                        )
                         HorizontalDivider()
-                        StatusRow("Notification access", isNotificationActive)
+                        StatusRow(
+                            label = "Notification access",
+                            isActive = isNotificationActive,
+                            onClick = {
+                                context.startActivity(
+                                    Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")
+                                )
+                            },
+                        )
                         TextButton(
                             onClick = onNavigateSettings,
                             modifier = Modifier.align(Alignment.End),
@@ -252,21 +294,26 @@ fun HomeScreen(
                 )
             }
         }
+        }
     }
 }
 
 @Composable
-private fun StatusRow(label: String, isActive: Boolean) {
+private fun StatusRow(label: String, isActive: Boolean, onClick: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
             Text(
-                text = if (isActive) "Connected" else "Action needed",
+                text = if (isActive) "Ready" else "Tap to set up",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (isActive) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.error,
             )
         }
         Icon(
@@ -274,6 +321,13 @@ private fun StatusRow(label: String, isActive: Boolean) {
             contentDescription = if (isActive) "$label ready" else "$label needs attention",
             tint = if (isActive) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error,
             modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(4.dp))
+        Icon(
+            imageVector = Icons.Outlined.ArrowForward,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp),
         )
     }
 }
@@ -289,6 +343,9 @@ private fun HomeActionCard(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.68f),
+        ),
     ) {
         Row(
             modifier = Modifier

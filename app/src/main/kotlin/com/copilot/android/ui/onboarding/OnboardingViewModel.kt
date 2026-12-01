@@ -28,6 +28,10 @@ class OnboardingViewModel @Inject constructor(
         }
     }
 
+    fun previous() {
+        _currentStep.value = (_currentStep.value - 1).coerceAtLeast(0)
+    }
+
     fun setWakeWordEnabled(enabled: Boolean) {
         viewModelScope.launch { preferences.setWakeWordEnabled(enabled) }
     }
