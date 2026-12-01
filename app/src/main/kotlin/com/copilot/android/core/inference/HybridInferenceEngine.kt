@@ -11,6 +11,7 @@ import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.ImagePart
 import com.google.firebase.ai.type.TextPart
+import com.google.firebase.ai.type.Tool
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import timber.log.Timber
@@ -36,6 +37,17 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
         Firebase.ai().generativeModel(
             modelName = "gemini-2.5-flash-lite",
             onDeviceConfig = OnDeviceConfig(InferenceMode.PREFER_ON_DEVICE),
+        )
+    }
+
+    /**
+     * Cloud-only model with grounding tools. On-device Gemini Nano cannot
+     * ground against the live web, so search/URL tasks always run here.
+     */
+    private val groundedModel by lazy {
+        Firebase.ai().generativeModel(
+            modelName = "gemini-2.5-flash",
+            tools = listOf(Tool.googleSearch(), Tool.urlContext()),
         )
     }
 
@@ -85,6 +97,40 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
         } catch (e: Exception) {
             Timber.w(e, "Image description failed")
             null
+        }
+    }
+
+    override suspend fun googleSearch(query: String): InferenceResult {
+        if (query.isBlank()) return InferenceResult.Failure("Empty search query")
+        return try {
+            val prompt = "Use Google Search to answer the following question with up-to-date " +
+                "information. Give a concise answer and cite the source URLs you relied on.\n\n" +
+                "Question: $query"
+            val response = groundedModel.generateContent(userContent(prompt))
+            val text = response.text
+                ?: return InferenceResult.Failure("Empty response from grounded model")
+            InferenceResult.Complete(text, InferenceSource.CLOUD)
+        } catch (e: Exception) {
+            Timber.e(e, "Grounded search failed")
+            InferenceResult.Failure("Search failed: ${e.message}", e)
+        }
+    }
+
+    override suspend fun readUrl(url: String): InferenceResult {
+        val trimmed = url.trim()
+        if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
+            return InferenceResult.Failure("Invalid URL: $url")
+        }
+        return try {
+            val prompt = "Fetch the web page at $trimmed and summarise the key information " +
+                "for the user. Note if the page could not be retrieved."
+            val response = groundedModel.generateContent(userContent(prompt))
+            val text = response.text
+                ?: return InferenceResult.Failure("Empty response from grounded model")
+            InferenceResult.Complete(text, InferenceSource.CLOUD)
+        } catch (e: Exception) {
+            Timber.e(e, "URL context read failed")
+            InferenceResult.Failure("Could not read URL: ${e.message}", e)
         }
     }
 

@@ -90,6 +90,26 @@ class ContentAgent @Inject constructor(
     }
 
     // -----------------------------------------------------------------------
+    // Web grounding (Google Search + URL context, cloud backend)
+    // -----------------------------------------------------------------------
+
+    suspend fun webSearch(query: String): String {
+        return when (val result = inferenceEngine.googleSearch(query)) {
+            is InferenceResult.Complete -> result.fullText
+            is InferenceResult.Failure -> "Web search failed: ${result.message}"
+            else -> ""
+        }
+    }
+
+    suspend fun readWebPage(url: String): String {
+        return when (val result = inferenceEngine.readUrl(url)) {
+            is InferenceResult.Complete -> result.fullText
+            is InferenceResult.Failure -> "Could not read page: ${result.message}"
+            else -> ""
+        }
+    }
+
+    // -----------------------------------------------------------------------
     // Generic summarisation / free-form
     // -----------------------------------------------------------------------
 

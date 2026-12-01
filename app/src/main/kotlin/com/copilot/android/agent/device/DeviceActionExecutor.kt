@@ -24,6 +24,7 @@ class DeviceActionExecutor @Inject constructor(
     private val contactsTools: ContactsCallsSmsTools,
     private val mediaNotificationTools: MediaNotificationTools,
     private val contentAgent: ContentAgent?,
+    private val deviceInfoTools: DeviceInfoTools? = null,
 ) {
     constructor(
         systemSettingsTools: SystemSettingsTools,
@@ -178,8 +179,42 @@ class DeviceActionExecutor @Inject constructor(
             ActionResult.Success(agent.summariseText(text, instruction))
         }
 
+        // Web grounding (Google Search + URL context)
+        "webSearch" -> {
+            val query = args["query"] ?: return ActionResult.Failure("Missing required arg: query")
+            val agent = contentAgent
+                ?: return ActionResult.Failure("Content agent is not available")
+            ActionResult.Success(agent.webSearch(query))
+        }
+        "readWebPage" -> {
+            val url = args["url"] ?: return ActionResult.Failure("Missing required arg: url")
+            val agent = contentAgent
+                ?: return ActionResult.Failure("Content agent is not available")
+            ActionResult.Success(agent.readWebPage(url))
+        }
+
+        // Low-level device APIs
+        "getDeviceInfo" -> deviceInfo(DeviceInfoTools::getDeviceInfo)
+        "getBatteryStatus" -> deviceInfo(DeviceInfoTools::getBatteryStatus)
+        "getNetworkStatus" -> deviceInfo(DeviceInfoTools::getNetworkStatus)
+        "getStorageStatus" -> deviceInfo(DeviceInfoTools::getStorageStatus)
+        "getCurrentDateTime" -> deviceInfo(DeviceInfoTools::getCurrentDateTime)
+        "copyToClipboard" -> {
+            val text = args["text"] ?: return ActionResult.Failure("Missing required arg: text")
+            deviceInfo { it.copyToClipboard(text) }
+        }
+        "getClipboardText" -> deviceInfo(DeviceInfoTools::getClipboardText)
+        "vibrateDevice" -> deviceInfo { it.vibrateDevice(args.int("durationMs", 200)) }
+        "getCurrentLocation" ->
+            deviceInfoTools?.getCurrentLocation()
+                ?: ActionResult.Failure("Device info tools are not available")
+
         else -> ActionResult.Failure("Unknown tool: $tool")
     }
+
+    private fun deviceInfo(block: (DeviceInfoTools) -> ActionResult): ActionResult =
+        deviceInfoTools?.let(block)
+            ?: ActionResult.Failure("Device info tools are not available")
 
     // -----------------------------------------------------------------------
     // Arg helpers
@@ -206,6 +241,9 @@ class DeviceActionExecutor @Inject constructor(
         val TOOL_RISKS: Map<String, RiskTier> = buildMap {
             putAll(SystemSettingsTools.TOOL_RISKS)
             putAll(ContactsCallsSmsTools.TOOL_RISKS)
+            putAll(DeviceInfoTools.TOOL_RISKS)
+            put("webSearch", RiskTier.SAFE)
+            put("readWebPage", RiskTier.SAFE)
             put("play", RiskTier.SAFE)
             put("pause", RiskTier.SAFE)
             put("skipNext", RiskTier.SAFE)

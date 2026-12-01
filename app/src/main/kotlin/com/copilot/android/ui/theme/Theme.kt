@@ -1,7 +1,6 @@
 package com.copilot.android.ui.theme
 
 import android.app.Activity
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -16,27 +15,27 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
-// Copilot brand palette
+// Android Robot-inspired brand palette
+private val CopilotGreen = Color(0xFF168A55)
+private val CopilotGreenDark = Color(0xFF79D6A0)
 private val CopilotBlue = Color(0xFF1A73E8)
 private val CopilotBlueDark = Color(0xFF82B4FF)
-private val CopilotGreen = Color(0xFF1E8E3E)
-private val CopilotGreenDark = Color(0xFF81C995)
-private val CopilotSurface = Color(0xFFF8FAFE)
-private val CopilotSurfaceDark = Color(0xFF1C1B1F)
+private val CopilotSurface = Color(0xFFF6FAF7)
+private val CopilotSurfaceDark = Color(0xFF141B16)
 
 private val LightColorScheme = lightColorScheme(
-    primary = CopilotBlue,
+    primary = CopilotGreen,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFD3E4FF),
-    onPrimaryContainer = Color(0xFF001B4D),
-    secondary = Color(0xFF535F70),
+    primaryContainer = Color(0xFFC9F2D9),
+    onPrimaryContainer = Color(0xFF062D1B),
+    secondary = Color(0xFF4A5F53),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFD7E3F8),
-    onSecondaryContainer = Color(0xFF101C2B),
-    tertiary = CopilotGreen,
+    secondaryContainer = Color(0xFFDCE9DF),
+    onSecondaryContainer = Color(0xFF14251B),
+    tertiary = CopilotBlue,
     onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFB6F2C5),
-    onTertiaryContainer = Color(0xFF002110),
+    tertiaryContainer = Color(0xFFD7E6FF),
+    onTertiaryContainer = Color(0xFF112B53),
     error = Color(0xFFD32F2F),
     surface = CopilotSurface,
     onSurface = Color(0xFF1C1B1F),
@@ -44,28 +43,28 @@ private val LightColorScheme = lightColorScheme(
 )
 
 private val DarkColorScheme = darkColorScheme(
-    primary = CopilotBlueDark,
-    onPrimary = Color(0xFF002B73),
-    primaryContainer = Color(0xFF1555A2),
-    onPrimaryContainer = Color(0xFFD3E4FF),
-    secondary = Color(0xFFBBC7DA),
-    onSecondary = Color(0xFF253140),
-    secondaryContainer = Color(0xFF3B4858),
-    onSecondaryContainer = Color(0xFFD7E3F8),
-    tertiary = CopilotGreenDark,
-    onTertiary = Color(0xFF003919),
-    tertiaryContainer = Color(0xFF00531E),
-    onTertiaryContainer = Color(0xFFB6F2C5),
+    primary = CopilotGreenDark,
+    onPrimary = Color(0xFF003823),
+    primaryContainer = Color(0xFF145333),
+    onPrimaryContainer = Color(0xFFC9F2D9),
+    secondary = Color(0xFFB9CBBE),
+    onSecondary = Color(0xFF24352A),
+    secondaryContainer = Color(0xFF35483A),
+    onSecondaryContainer = Color(0xFFDCE9DF),
+    tertiary = CopilotBlueDark,
+    onTertiary = Color(0xFF092C5F),
+    tertiaryContainer = Color(0xFF17447C),
+    onTertiaryContainer = Color(0xFFD7E6FF),
     error = Color(0xFFEF9A9A),
     surface = CopilotSurfaceDark,
-    onSurface = Color(0xFFE6E1E5),
+    onSurface = Color(0xFFE2E9E3),
     background = CopilotSurfaceDark,
 )
 
 @Composable
 fun AndroidCopilotTheme(
     themeMode: String = "system",
-    dynamicColor: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val darkTheme = when (themeMode) {
@@ -84,7 +83,7 @@ fun AndroidCopilotTheme(
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window
-            window?.statusBarColor = colorScheme.primary.toArgb()
+            window?.statusBarColor = Color.Transparent.toArgb()
             WindowCompat.getInsetsController(window ?: return@SideEffect, view)
                 .isAppearanceLightStatusBars = !darkTheme
         }

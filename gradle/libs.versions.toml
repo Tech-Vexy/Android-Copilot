@@ -58,6 +58,8 @@ coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutin
 # Firebase
 firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebase-bom" }
 firebase-ai = { group = "com.google.firebase", name = "firebase-ai", version = "18.1.0" }
+# Google Play services (fused location)
+play-services-location = { group = "com.google.android.gms", name = "play-services-location", version = "21.3.0" }
 # Misc
 timber = { group = "com.jakewharton.timber", name = "timber", version.ref = "timber" }
 coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coil" }

@@ -4,8 +4,12 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.hilt)
     alias(libs.plugins.ksp)
-    alias(libs.plugins.google.services)
+    alias(libs.plugins.google.services) apply false
     alias(libs.plugins.kotlin.serialization)
+}
+
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
 }
 
 android {
@@ -117,6 +121,9 @@ dependencies {
     // Firebase BOM + AI Logic (hybrid inference)
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.ai)
+
+    // Google Play services (fused location provider)
+    implementation(libs.play.services.location)
 
     // Utilities
     implementation(libs.timber)

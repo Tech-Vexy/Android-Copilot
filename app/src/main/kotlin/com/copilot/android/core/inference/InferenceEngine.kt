@@ -35,6 +35,20 @@ interface InferenceEngine {
      * does not support vision input.
      */
     suspend fun describeImage(image: Bitmap, prompt: String): String? = null
+
+    /**
+     * Answer a query using Google Search grounding. Cloud backends only —
+     * on-device models cannot ground against the live web.
+     */
+    suspend fun googleSearch(query: String): InferenceResult =
+        InferenceResult.Failure("Search grounding is not supported by this backend")
+
+    /**
+     * Fetch and summarise the content of a web page via URL-context grounding.
+     * Cloud backends only.
+     */
+    suspend fun readUrl(url: String): InferenceResult =
+        InferenceResult.Failure("URL context is not supported by this backend")
 }
 
 sealed interface InferenceResult {
