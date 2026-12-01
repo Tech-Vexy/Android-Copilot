@@ -30,18 +30,15 @@ if (releaseSigningValues.any { !it.isNullOrBlank() } && !releaseSigningConfigure
     )
 }
 
-val appProject = project
-gradle.taskGraph.whenReady(
-    org.gradle.api.Action<org.gradle.api.execution.TaskExecutionGraph> { taskGraph ->
-        if (taskGraph.allTasks.any { it.project == appProject && it.name.contains("Release", ignoreCase = true) } &&
-            !releaseSigningConfigured
-        ) {
+tasks.configureEach {
+    if (name.contains("Release", ignoreCase = true) && !releaseSigningConfigured) {
+        doFirst {
             throw org.gradle.api.GradleException(
                 "Release builds require a signing keystore. Configure the Android signing environment variables."
             )
         }
     }
-)
+}
 
 android {
     namespace = "com.copilot.android"
