@@ -93,19 +93,75 @@ jobs:
               raise SystemExit("Firebase config does not contain package com.copilot.android")
           PY
 
+      - name: Prepare Android release signing
+        id: android-signing
+        if: github.event_name != 'pull_request'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || \
+             [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+            echo "Set ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD repository secrets for signed release APKs." >&2
+            exit 1
+          fi
+
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/android-copilot-release.jks"
+          if [ ! -s "$RUNNER_TEMP/android-copilot-release.jks" ]; then
+            echo "The Android signing keystore secret decoded to an empty file." >&2
+            exit 1
+          fi
+          chmod 600 "$RUNNER_TEMP/android-copilot-release.jks"
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --stacktrace
 
       - name: Build ABI-specific release APKs
-        if: steps.firebase-config.outputs.configured == 'true'
+        if: github.event_name != 'pull_request' && steps.firebase-config.outputs.configured == 'true' && steps.android-signing.outputs.configured == 'true'
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/android-copilot-release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: ./gradlew assembleRelease --stacktrace
 
       - name: Build ABI-specific debug APKs for pull requests without secrets
-        if: steps.firebase-config.outputs.configured == 'false'
+        if: github.event_name == 'pull_request' || steps.firebase-config.outputs.configured == 'false' || steps.android-signing.outputs.configured == 'false'
         run: ./gradlew assembleDebug --stacktrace
 
+      - name: Verify release APK signatures
+        if: github.event_name != 'pull_request' && steps.firebase-config.outputs.configured == 'true' && steps.android-signing.outputs.configured == 'true'
+        shell: bash
+        run: |
+          shopt -s globstar nullglob
+          apks=(app/build/outputs/apk/release/**/*.apk)
+          if [ ${#apks[@]} -eq 0 ]; then
+            echo "No release APKs were produced." >&2
+            exit 1
+          fi
+          for apk in "${apks[@]}"; do
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+          done
+
+      - name: Verify debug APK signatures
+        if: github.event_name == 'pull_request' || steps.firebase-config.outputs.configured == 'false' || steps.android-signing.outputs.configured == 'false'
+        shell: bash
+        run: |
+          shopt -s nullglob
+          apks=(app/build/outputs/apk/debug/*.apk)
+          if [ ${#apks[@]} -eq 0 ]; then
+            echo "No debug APKs were produced." >&2
+            exit 1
+          fi
+          for apk in "${apks[@]}"; do
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+          done
+
       - name: Upload release APK artifacts
-        if: steps.firebase-config.outputs.configured == 'true'
+        if: github.event_name != 'pull_request' && steps.firebase-config.outputs.configured == 'true' && steps.android-signing.outputs.configured == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: android-copilot-release-apks-${{ github.sha }}
@@ -113,7 +169,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload debug APK artifacts
-        if: steps.firebase-config.outputs.configured == 'false'
+        if: github.event_name == 'pull_request' || steps.firebase-config.outputs.configured == 'false' || steps.android-signing.outputs.configured == 'false'
         uses: actions/upload-artifact@v4
         with:
           name: android-copilot-debug-apks-${{ github.sha }}
