@@ -14,6 +14,7 @@ import com.google.firebase.ai.type.TextPart
 import com.google.firebase.ai.type.Tool
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -74,13 +75,21 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
         try {
             var accumulated = ""
             var source = InferenceSource.CLOUD
-            model.generateContentStream(userContent("$systemPrompt\n\n$userPrompt")).collect { chunk ->
-                source = chunk.inferenceSource.toAppSource()
-                val token = chunk.text ?: return@collect
-                accumulated += token
-                emit(InferenceResult.Partial(token))
+            val finished = withTimeoutOrNull(STREAM_TIMEOUT_MS) {
+                model.generateContentStream(userContent("$systemPrompt\n\n$userPrompt")).collect { chunk ->
+                    source = chunk.inferenceSource.toAppSource()
+                    val token = chunk.text ?: return@collect
+                    accumulated += token
+                    emit(InferenceResult.Partial(token))
+                }
+                true
             }
-            emit(InferenceResult.Complete(accumulated, source))
+            if (finished == null) {
+                Timber.w("Inference stream timed out after %d ms", STREAM_TIMEOUT_MS)
+                emit(InferenceResult.Failure("Response timed out — the model took too long to reply."))
+            } else {
+                emit(InferenceResult.Complete(accumulated, source))
+            }
         } catch (e: Exception) {
             Timber.e(e, "Streaming inference failed")
             emit(InferenceResult.Failure("Streaming failed: ${e.message}", e))
@@ -136,6 +145,11 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
 
     private fun userContent(text: String): Content =
         Content("user", listOf(TextPart(text)))
+
+    private companion object {
+        /** Whole-stream timeout — covers slow on-device first tokens and stalls. */
+        const val STREAM_TIMEOUT_MS = 90_000L
+    }
 
     private fun com.google.firebase.ai.InferenceSource.toAppSource(): InferenceSource =
         when (this) {

@@ -11,19 +11,33 @@ import javax.inject.Singleton
  * [VoiceInputManager.startListening].
  *
  * Status: stub. No wake-word model/runtime is bundled yet, so detection is a
- * no-op. To enable it, integrate an on-device engine and invoke
- * [VoiceInputManager.startListening] when the trigger score crosses the
- * threshold. The Settings toggle ([com.copilot.android.data.prefs.CopilotPreferences.isWakeWordEnabled])
- * is already wired for when the engine lands.
+ * no-op. To enable it, integrate an on-device engine (e.g. Android SpeechRecognizer
+ * hotword API, PicoVoice Porcupine, or the ML Kit keyword spotting API) and invoke
+ * [VoiceInputManager.startListening] when the trigger score crosses the threshold.
+ *
+ * [isAvailable] is intentionally `false` until an engine is integrated. The Settings
+ * screen reads this value to show the toggle as disabled with an explanatory note,
+ * preventing user confusion about why "Hey Copilot" does not work.
  */
 @Singleton
 class WakeWordDetector @Inject constructor() {
 
+    /**
+     * Whether a wake-word engine is actually bundled and functional.
+     * Set to `true` once a real model/engine is integrated.
+     */
+    val isAvailable: Boolean = false
+
     fun start() {
-        Timber.i("WakeWordDetector: stub start — no model bundled, detection inactive")
+        if (!isAvailable) {
+            Timber.i("WakeWordDetector: no engine bundled — wake word is inactive")
+            return
+        }
+        Timber.i("WakeWordDetector: start")
     }
 
     fun stop() {
-        Timber.i("WakeWordDetector: stub stop")
+        if (!isAvailable) return
+        Timber.i("WakeWordDetector: stop")
     }
 }

@@ -3,6 +3,7 @@ package com.copilot.android.overlay.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -67,6 +68,8 @@ fun OverlayRoot(
     val errorMessage by viewModel.errorMessage.collectAsState()
     val inferenceSource by viewModel.inferenceSource.collectAsState()
     val idleTimeoutSec by viewModel.idleTimeoutSec.collectAsState(initial = 30)
+    // Fix #6: show live partial transcript hint in the input field while listening.
+    val partialTranscript by viewModel.partialTranscript.collectAsState()
 
     LaunchedEffect(isExpanded) {
         onExpandedChanged(isExpanded)
@@ -86,6 +89,7 @@ fun OverlayRoot(
                 errorMessage = errorMessage,
                 inferenceSource = inferenceSource,
                 idleTimeoutSec = idleTimeoutSec,
+                partialTranscript = partialTranscript,
                 onSend = viewModel::sendMessage,
                 onMicToggle = viewModel::toggleMic,
                 onConfirmAction = viewModel::confirmAction,
@@ -211,7 +215,10 @@ private fun ExpandedPanel(
             .heightIn(max = 520.dp)
             .shadow(16.dp, RoundedCornerShape(20.dp))
             .clip(RoundedCornerShape(20.dp)),
-        color = MaterialTheme.colorScheme.surface,
+        // Frosted glass: translucent fill lets the blurred backdrop show
+        // through; the hairline border acts as the glass edge highlight.
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.74f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
         tonalElevation = 8.dp,
     ) {
         Column {
@@ -219,7 +226,7 @@ private fun ExpandedPanel(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.primaryContainer)
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f))
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -563,9 +570,9 @@ private fun ChatBubble(
 ) {
     val alignment = if (message.fromUser) Alignment.End else Alignment.Start
     val bubbleColor = if (message.fromUser)
-        MaterialTheme.colorScheme.primary
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.92f)
     else
-        MaterialTheme.colorScheme.secondaryContainer
+        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.8f)
 
     val textColor = if (message.fromUser)
         MaterialTheme.colorScheme.onPrimary
@@ -578,6 +585,7 @@ private fun ChatBubble(
     ) {
         Surface(
             color = bubbleColor,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
             shape = RoundedCornerShape(
                 topStart = if (message.fromUser) 16.dp else 4.dp,
                 topEnd = if (message.fromUser) 4.dp else 16.dp,

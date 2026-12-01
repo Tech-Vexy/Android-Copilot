@@ -15,11 +15,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -33,6 +35,7 @@ import com.copilot.android.R
 import com.copilot.android.service.CopilotAccessibilityService
 import com.copilot.android.service.CopilotNotificationListenerService
 import com.copilot.android.service.CopilotService
+import com.copilot.android.ui.theme.glassBackground
 
 /**
  * Multi-step onboarding that walks the user through all required permissions.
@@ -57,6 +60,9 @@ fun OnboardingScreen(
     val currentStep by viewModel.currentStep.collectAsState()
     val steps = onboardingSteps()
     var resumeTick by remember { mutableIntStateOf(0) }
+    // Steps the user has already seen — prevents auto-skip from bouncing
+    // them forward again if they navigate back to a granted step.
+    val visitedSteps = remember { mutableStateOf(setOf<Int>()) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -75,10 +81,11 @@ fun OnboardingScreen(
     }
 
     LaunchedEffect(currentStep) {
+        visitedSteps.value = visitedSteps.value + currentStep
         if (currentStep >= steps.size) onComplete()
     }
 
-    Scaffold { padding ->
+    Scaffold(containerColor = Color.Transparent) { padding ->
         AnimatedContent(
             targetState = currentStep,
             transitionSpec = {
@@ -87,6 +94,7 @@ fun OnboardingScreen(
             label = "onboarding_step",
             modifier = Modifier
                 .fillMaxSize()
+                .glassBackground()
                 .padding(padding),
         ) { step ->
             if (step < steps.size) {
@@ -94,6 +102,8 @@ fun OnboardingScreen(
                     step = steps[step],
                     stepIndex = step,
                     totalSteps = steps.size,
+                    onBack = viewModel::previous,
+                    isFirstVisit = step !in visitedSteps.value,
                     onPrimary = {
                         val s = steps[step]
                         when (step) {
@@ -147,13 +157,20 @@ private fun OnboardingStepPage(
     step: OnboardingStep,
     stepIndex: Int,
     totalSteps: Int,
+    onBack: () -> Unit,
     onPrimary: () -> Unit,
     onSkip: () -> Unit,
     isAlreadyGranted: Boolean,
+    isFirstVisit: Boolean,
 ) {
-    LaunchedEffect(isAlreadyGranted) {
-        // Auto-advance already-granted permission steps
-        if (isAlreadyGranted) onSkip()
+    var wasGranted by remember { mutableStateOf(isAlreadyGranted) }
+    LaunchedEffect(isAlreadyGranted, isFirstVisit) {
+        // Auto-advance when the permission is already granted on first visit,
+        // or when it becomes granted while the user is on this step — but not
+        // when navigating back to an already-granted step.
+        val shouldAdvance = isAlreadyGranted && (isFirstVisit || !wasGranted)
+        wasGranted = isAlreadyGranted
+        if (shouldAdvance) onSkip()
     }
 
     Column(
@@ -163,11 +180,36 @@ private fun OnboardingStepPage(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        // Progress
-        LinearProgressIndicator(
-            progress = { (stepIndex + 1f) / totalSteps },
-            modifier = Modifier.fillMaxWidth(),
-        )
+        // Progress + step indicator
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (stepIndex > 0) {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.size(48.dp))
+                }
+                Text(
+                    text = "Step ${stepIndex + 1} of $totalSteps",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.size(48.dp))
+            }
+            LinearProgressIndicator(
+                progress = { (stepIndex + 1f) / totalSteps },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
 
         Spacer(Modifier.height(24.dp))
 

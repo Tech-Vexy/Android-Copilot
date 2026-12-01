@@ -13,6 +13,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -23,6 +24,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.copilot.android.core.security.SensitiveAppGuard
 import com.copilot.android.service.CopilotAccessibilityService
 import com.copilot.android.service.CopilotNotificationListenerService
+import com.copilot.android.voice.WakeWordDetector
+import com.copilot.android.ui.theme.glassBackground
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,8 +62,10 @@ fun SettingsScreen(
     }
 
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 title = { Text("Settings") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -70,8 +75,14 @@ fun SettingsScreen(
             )
         }
     ) { padding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .glassBackground(),
+        ) {
         LazyColumn(
-            modifier = Modifier.padding(padding),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(vertical = 8.dp),
         ) {
             // ---- Permissions Status ----
@@ -119,9 +130,14 @@ fun SettingsScreen(
                 SwitchSettingRow(
                     icon = Icons.Outlined.RecordVoiceOver,
                     title = "Wake Word Detection",
-                    subtitle = "Say 'Hey Copilot' from any screen. Uses microphone continuously.",
-                    checked = wakeWordEnabled,
+                    subtitle = if (viewModel.wakeWordAvailable) {
+                        "Say 'Hey Copilot' from any screen. Uses microphone continuously."
+                    } else {
+                        "Not available — no wake-word engine is bundled in this build."
+                    },
+                    checked = wakeWordEnabled && viewModel.wakeWordAvailable,
                     onToggle = viewModel::setWakeWordEnabled,
+                    enabled = viewModel.wakeWordAvailable,
                 )
             }
             item {
@@ -189,21 +205,23 @@ fun SettingsScreen(
             item {
                 val themes = listOf("system" to "Follow system", "light" to "Light", "dark" to "Dark")
                 var expanded by remember { mutableStateOf(false) }
-                ListItem(
-                    headlineContent = { Text("Theme") },
-                    supportingContent = { Text(themes.firstOrNull { it.first == theme }?.second ?: "System") },
-                    leadingContent = { Icon(Icons.Outlined.Palette, null) },
-                    modifier = Modifier.clickable { expanded = true },
-                )
-                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                    themes.forEach { (key, label) ->
-                        DropdownMenuItem(
-                            text = { Text(label) },
-                            onClick = {
-                                viewModel.setTheme(key)
-                                expanded = false
-                            },
-                        )
+                Box {
+                    ListItem(
+                        headlineContent = { Text("Theme") },
+                        supportingContent = { Text(themes.firstOrNull { it.first == theme }?.second ?: "System") },
+                        leadingContent = { Icon(Icons.Outlined.Palette, null) },
+                        modifier = Modifier.clickable { expanded = true },
+                    )
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        themes.forEach { (key, label) ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                onClick = {
+                                    viewModel.setTheme(key)
+                                    expanded = false
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -229,6 +247,7 @@ fun SettingsScreen(
                 )
             }
         }
+        }
     }
 }
 
@@ -251,9 +270,17 @@ private fun PrivacyShieldSection(
             leadingContent = { Icon(Icons.Outlined.Lock, contentDescription = null) },
         )
 
+        Text(
+            text = "Protected apps are excluded from screen text, screenshots, UI actions, and notifications. " +
+                "Add custom package names below for apps not covered automatically.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+
         if (customPackages.isEmpty()) {
             Text(
-                text = "No custom packages. Banking, SIM toolkit, 2FA, and wallet apps are protected automatically.",
+                text = "No custom apps added.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -262,7 +289,7 @@ private fun PrivacyShieldSection(
             customPackages.sorted().forEach { packageName ->
                 ListItem(
                     headlineContent = { Text(packageName) },
-                    supportingContent = { Text("Protected from screen reading, screenshots, and notifications") },
+                    supportingContent = { Text("Screen text, screenshots, UI actions, and notifications are blocked") },
                     leadingContent = { Icon(Icons.Outlined.Lock, contentDescription = null) },
                     trailingContent = {
                         IconButton(onClick = { onRemove(packageName) }) {
@@ -350,6 +377,7 @@ private fun PermissionRow(
                 TextButton(onClick = onFix) { Text("Fix") }
             }
         },
+        modifier = Modifier.clickable(enabled = !isGranted, onClick = onFix),
     )
 }
 

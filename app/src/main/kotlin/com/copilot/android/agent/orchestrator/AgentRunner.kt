@@ -111,7 +111,21 @@ class AgentRunner @Inject constructor(
      * resolved without invoking the inference engine.
      */
     fun sendMessage(userText: String): Flow<AgentEvent> = flow {
+        // Fix #2: always await the persisted session ID before any work so we
+        // never accidentally save messages under a throwaway UUID on first use.
         val sid = sessionIdDeferred.await()
+
+        // Expire pending confirmations older than the TTL — a stale "send SMS"
+        // card must not be confirmable by an unrelated "yes" much later.
+        val now = System.currentTimeMillis()
+        val expired = pendingActionsMap.values.filter {
+            now - it.createdAt > PENDING_ACTION_TTL_MS
+        }
+        if (expired.isNotEmpty()) {
+            expired.forEach { pendingActionsMap.remove(it.id) }
+            _pendingActions.value = pendingActionsMap.values.toList()
+            expired.forEach { Timber.i("Pending action expired: %s", it.toolName) }
+        }
 
         // --- Pending-confirmation shortcut ---------------------------------
         val pending = pendingActionsMap.values.toList()
@@ -133,6 +147,8 @@ class AgentRunner @Inject constructor(
             }
         }
 
+        // Fix #1: acquire the mutex so concurrent sendMessage calls are
+        // serialised instead of racing and corrupting conversationHistory.
         if (!sendMutex.tryLock()) {
             emit(AgentEvent.Error("Copilot is still processing your previous message — please wait."))
             return@flow
@@ -178,6 +194,12 @@ class AgentRunner @Inject constructor(
 
             if (failure != null) {
                 emit(failure!!)
+                persistExchange(userText, "", sid, includeAgent = false)
+                return@flow
+            }
+
+            if (accumulatedText.isBlank()) {
+                emit(AgentEvent.Error("Copilot didn't produce a response — please try again."))
                 persistExchange(userText, "", sid, includeAgent = false)
                 return@flow
             }
@@ -242,8 +264,14 @@ class AgentRunner @Inject constructor(
             val candidate = line.trim().removeSurrounding("`").trim()
             val match = ACTION_LINE_REGEX.find(candidate)
             if (match != null) {
+                // Fix #12: guard against oversized payloads from rogue/jailbroken LLM responses.
+                val jsonText = match.groupValues[1]
+                if (jsonText.length > ACTION_JSON_MAX_LENGTH) {
+                    Timber.w("ACTION JSON payload exceeds max length (%d chars) — skipped", jsonText.length)
+                    return@forEach
+                }
                 try {
-                    val json = JSONObject(match.groupValues[1])
+                    val json = JSONObject(jsonText)
                     val tool = json.optString("tool").takeIf { !json.isNull("tool") }.orEmpty()
                     val argsJson = json.optJSONObject("args") ?: JSONObject()
                     val args = buildMap {
@@ -523,7 +551,7 @@ class AgentRunner @Inject constructor(
                 appendLine("=== CONVERSATION HISTORY ===")
                 history.takeLast(10).forEach { msg ->
                     val role = if (msg.fromUser) "User" else "Copilot"
-                    appendLine("$role: ${msg.text}")
+                    appendLine("$role: ${msg.text.take(MAX_HISTORY_MESSAGE_CHARS)}")
                 }
                 appendLine("===========================")
                 appendLine()
@@ -535,6 +563,18 @@ class AgentRunner @Inject constructor(
 
     companion object {
         private const val DISTILL_EVERY_N_MESSAGES = 10
+
+        /** Pending confirmations expire after this long to avoid stale approvals. */
+        private const val PENDING_ACTION_TTL_MS = 5 * 60 * 1000L
+
+        /** Per-message cap when replaying history into the prompt. */
+        private const val MAX_HISTORY_MESSAGE_CHARS = 2000
+
+        /**
+         * Maximum allowed length of an ACTION JSON payload.
+         * Prevents rogue/jailbroken LLM responses from causing OOM or slow parsing.
+         */
+        private const val ACTION_JSON_MAX_LENGTH = 4096
 
         /** Matches a whole `ACTION:{...}` JSON payload on its own line. */
         private val ACTION_LINE_REGEX = Regex("""^ACTION:(\s*\{.*\})\s*$""", RegexOption.MULTILINE)

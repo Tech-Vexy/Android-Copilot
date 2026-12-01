@@ -27,7 +27,9 @@ class RedactingTreesTest {
         val input = "Sending sms_body=Hello how are you&to=123"
         val redacted = input.redactPii()
         assertFalse(redacted.contains("Hello how are you"))
+        assertFalse(redacted.contains("how are you"))
         assertTrue(redacted.contains("[REDACTED]"))
+        assertTrue(redacted.contains("&to=123"))
     }
 
     @Test

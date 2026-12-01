@@ -11,7 +11,8 @@ object SensitiveAppGuard {
 
     /** Android `ApplicationInfo.CATEGORY_FINANCE` is intentionally not used here
      *  so this guard stays usable from plain JVM unit tests. */
-    private val customProtectedPackages = mutableSetOf<String>()
+    @Volatile
+    private var customProtectedPackages: Set<String> = emptySet()
 
     val defaultProtectedPackages: Set<String> = setOf(
         // SIM Toolkit & carrier menus
@@ -73,24 +74,23 @@ object SensitiveAppGuard {
 
     @Synchronized
     fun setCustomProtectedPackages(packages: Set<String>) {
-        customProtectedPackages.clear()
-        customProtectedPackages += packages
+        customProtectedPackages = packages
             .map { it.trim().lowercase() }
             .filter { it.isNotEmpty() }
+            .toSet()
     }
 
     @Synchronized
     fun addProtectedPackage(packageName: String) {
         val normalized = packageName.trim().lowercase()
-        if (normalized.isNotEmpty()) customProtectedPackages += normalized
+        if (normalized.isNotEmpty()) customProtectedPackages = customProtectedPackages + normalized
     }
 
     @Synchronized
     fun removeProtectedPackage(packageName: String) {
-        customProtectedPackages -= packageName.trim().lowercase()
+        customProtectedPackages = customProtectedPackages - packageName.trim().lowercase()
     }
 
-    @Synchronized
     fun customPackages(): Set<String> = customProtectedPackages.toSet()
 
     fun isProtected(packageName: String?, isFlagSecure: Boolean = false): Boolean =
@@ -118,7 +118,8 @@ object SensitiveAppGuard {
                 reason = "Package $pkg is in the sensitive app blacklist.",
             )
         }
-        if (customProtectedPackages.contains(pkg)) {
+        val protectedPackages = customProtectedPackages
+        if (protectedPackages.contains(pkg)) {
             return SecurityDecision(
                 isBlocked = true,
                 reason = "Package $pkg was marked as protected by user policy.",
