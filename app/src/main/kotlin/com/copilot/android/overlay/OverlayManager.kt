@@ -26,7 +26,8 @@ import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.MutableCreationExtras
-import androidx.lifecycle.SavedStateHandleSupport
+import androidx.lifecycle.SAVED_STATE_REGISTRY_OWNER_KEY
+import androidx.lifecycle.VIEW_MODEL_STORE_OWNER_KEY
 import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
@@ -79,8 +80,8 @@ class OverlayManager @Inject constructor(
         get() = MutableCreationExtras().apply {
             this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] =
                 context.applicationContext as Application
-            this[SavedStateHandleSupport.SAVED_STATE_REGISTRY_OWNER_KEY] = this@OverlayManager
-            this[SavedStateHandleSupport.VIEW_MODEL_STORE_OWNER_KEY] = this@OverlayManager
+            this[SAVED_STATE_REGISTRY_OWNER_KEY] = this@OverlayManager
+            this[VIEW_MODEL_STORE_OWNER_KEY] = this@OverlayManager
         }
     override val savedStateRegistry: SavedStateRegistry
         get() = savedStateRegistryController.savedStateRegistry
