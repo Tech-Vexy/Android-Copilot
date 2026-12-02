@@ -31,6 +31,9 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Inspect Lifecycle saved-state dependency
+        run: ./gradlew :app:dependencyInsight --configuration debugCompileClasspath --dependency lifecycle-viewmodel-savedstate
+
       - name: Prepare Firebase config
         id: firebase-config
         env:
