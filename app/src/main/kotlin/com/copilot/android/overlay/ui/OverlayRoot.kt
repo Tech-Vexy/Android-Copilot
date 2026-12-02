@@ -169,6 +169,7 @@ private fun ExpandedPanel(
     errorMessage: String?,
     inferenceSource: InferenceSource?,
     idleTimeoutSec: Int,
+    partialTranscript: String,
     onSend: (String) -> Unit,
     onMicToggle: () -> Unit,
     onConfirmAction: (String) -> Unit,
@@ -395,7 +396,7 @@ private fun ExpandedPanel(
                     modifier = Modifier
                         .weight(1f)
                         .semantics { contentDescription = "Type a message" },
-                    placeholder = { Text("Ask anything…") },
+                    placeholder = { Text(partialTranscript.ifBlank { "Ask anything…" }) },
                     maxLines = 3,
                     enabled = !isSending,
                     keyboardOptions = KeyboardOptions(
