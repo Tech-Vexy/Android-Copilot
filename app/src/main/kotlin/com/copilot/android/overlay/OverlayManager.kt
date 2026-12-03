@@ -1,6 +1,5 @@
 package com.copilot.android.overlay
 
-import android.app.Application
 import android.content.Context
 import android.graphics.PixelFormat
 import android.os.Build
@@ -15,26 +14,27 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.compositionContext
-import androidx.lifecycle.HasDefaultViewModelProviderFactory
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.lifecycle.viewmodel.CreationExtras
-import androidx.lifecycle.viewmodel.MutableCreationExtras
-import androidx.lifecycle.SAVED_STATE_REGISTRY_OWNER_KEY
-import androidx.lifecycle.VIEW_MODEL_STORE_OWNER_KEY
 import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.copilot.android.agent.orchestrator.AgentRunner
+import com.copilot.android.core.tts.TtsManager
 import com.copilot.android.data.prefs.CopilotPreferences
 import com.copilot.android.ui.theme.AndroidCopilotTheme
 import com.copilot.android.overlay.ui.OverlayRoot
+import com.copilot.android.overlay.ui.OverlayViewModel
+import com.copilot.android.voice.VoiceInputManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,7 +62,10 @@ import kotlin.math.roundToInt
 class OverlayManager @Inject constructor(
     @ApplicationContext private val context: Context,
     private val preferences: CopilotPreferences,
-) : LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner, HasDefaultViewModelProviderFactory {
+    private val agentRunner: AgentRunner,
+    private val voiceInputManager: VoiceInputManager,
+    private val ttsManager: TtsManager,
+) : LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
 
     // -----------------------------------------------------------------------
     // Lifecycle plumbing (Compose requires a LifecycleOwner)
@@ -74,17 +77,17 @@ class OverlayManager @Inject constructor(
 
     override val lifecycle: Lifecycle get() = lifecycleRegistry
     override val viewModelStore = ViewModelStore()
-    override val defaultViewModelProviderFactory: ViewModelProvider.Factory =
-        ViewModelProvider.NewInstanceFactory()
-    override val defaultViewModelCreationExtras: CreationExtras
-        get() = MutableCreationExtras().apply {
-            this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] =
-                context.applicationContext as Application
-            this[SAVED_STATE_REGISTRY_OWNER_KEY] = this@OverlayManager
-            this[VIEW_MODEL_STORE_OWNER_KEY] = this@OverlayManager
-        }
     override val savedStateRegistry: SavedStateRegistry
         get() = savedStateRegistryController.savedStateRegistry
+
+    private val overlayViewModelFactory = object : ViewModelProvider.Factory {
+        override fun <T : ViewModel> create(modelClass: Class<T>): T =
+            create(modelClass, CreationExtras.Empty)
+
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T =
+            OverlayViewModel(agentRunner, voiceInputManager, ttsManager, preferences) as T
+    }
 
     // -----------------------------------------------------------------------
     // Window state
@@ -153,12 +156,16 @@ class OverlayManager @Inject constructor(
         view.compositionContext = recomposer
         scope.launch { recomposer.runRecomposeAndApplyChanges() }
 
+        val overlayViewModel = ViewModelProvider(viewModelStore, overlayViewModelFactory)
+            .get(OverlayViewModel::class.java)
+
         view.setContent {
             val themeMode by preferences.theme.collectAsState(initial = "system")
             AndroidCopilotTheme(themeMode = themeMode) {
                 OverlayRoot(
                     onDrag = { dx, dy -> moveOverlay(dx, dy) },
                     onExpandedChanged = { expanded -> updateFocusability(expanded) },
+                    viewModel = overlayViewModel,
                 )
             }
         }

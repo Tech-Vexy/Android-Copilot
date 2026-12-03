@@ -38,7 +38,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
 import com.copilot.android.R
 import com.copilot.android.core.ChatMessage
 import com.copilot.android.core.InferenceSource
@@ -58,7 +57,7 @@ import kotlinx.coroutines.launch
 fun OverlayRoot(
     onDrag: (dx: Float, dy: Float) -> Unit,
     onExpandedChanged: (Boolean) -> Unit = {},
-    viewModel: OverlayViewModel = hiltViewModel(),
+    viewModel: OverlayViewModel,
 ) {
     val isExpanded by viewModel.isExpanded.collectAsState()
     val messages by viewModel.messages.collectAsState()
