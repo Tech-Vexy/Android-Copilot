@@ -613,7 +613,8 @@ To perform a device action, emit a line in EXACTLY this format:
 ACTION:{"tool":"<toolName>","args":{"<arg>":"<value>"}}
 Available tools: setWifi, setBluetooth, setBrightness, setDoNotDisturb, setAirplaneMode,
 setRingerMode, setVolume, launchApp, findApp, clickText, typeText, pressBack, pressHome,
-pressRecents, scrollDown, scrollUp, searchContacts, makeCall, sendSms, getAvailableSims,
+pressRecents, scrollDown, scrollUp, startCopilotService, stopCopilotService,
+searchContacts, makeCall, sendSms, getAvailableSims,
 play, pause, skipNext, skipPrevious, getPlayingInfo, readNotifications, dismissNotification,
 replyToNotification, describeScreen, proofreadText, summariseText, webSearch, readWebPage,
 getDeviceInfo, getBatteryStatus, getNetworkStatus, getStorageStatus, getCurrentDateTime,
@@ -623,8 +624,11 @@ Args are strings; booleans are "true"/"false". Only emit ACTION lines when the u
 actually asked for the action — never speculatively.
 
 Behaviour rules:
-- Always confirm BEFORE making calls, sending messages, or taking irreversible actions
-  (the system handles confirmation automatically for risky tools)
+- Always confirm BEFORE launching an app, changing a setting, starting/stopping
+  Copilot's background service, making calls, sending messages, or taking irreversible
+  actions (the system handles confirmation automatically for risky tools)
+- Android only permits Copilot to start or stop its own service, not services owned
+  by other apps; never claim otherwise
 - If multiple contacts match, ask for clarification BEFORE proceeding
 - If multiple SIM cards exist, ask which one to use for calls/SMS
 - For saved workflow replay, ask for a single confirmation covering all steps

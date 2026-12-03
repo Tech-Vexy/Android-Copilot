@@ -30,6 +30,7 @@ class DeviceActionExecutorTest {
         systemSettingsTools = mockk {
             every { setVolume(any(), any()) } returns ActionResult.Success("volume set")
             every { launchApp(any()) } returns ActionResult.Success("launched")
+            every { setCopilotServiceRunning(any()) } returns ActionResult.Success("service updated")
             every { findAppByName(any()) } returns listOf(AppInfo("com.spotify.music", "Spotify"))
             every { clickText(any()) } returns ActionResult.Success("clicked")
             every { typeText(any()) } returns ActionResult.Success("typed")
@@ -49,8 +50,9 @@ class DeviceActionExecutorTest {
     }
 
     @Test
-    fun `riskFor returns SAFE for read-only and benign tools`() {
-        assertEquals(RiskTier.SAFE, executor.riskFor("setVolume"))
+    fun `riskFor returns confirmation for settings changes`() {
+        assertEquals(RiskTier.CONFIRM, executor.riskFor("setVolume"))
+        assertEquals(RiskTier.CONFIRM, executor.riskFor("launchApp"))
         assertEquals(RiskTier.SAFE, executor.riskFor("searchContacts"))
         assertEquals(RiskTier.SAFE, executor.riskFor("play"))
         assertEquals(RiskTier.SAFE, executor.riskFor("undoLast"))
@@ -146,5 +148,18 @@ class DeviceActionExecutorTest {
         val proofRes = executor.execute("proofreadText", mapOf("text" to "teh text"))
         assertTrue(proofRes is ActionResult.Success)
         assertTrue((proofRes as ActionResult.Success).message.contains("Fixed text"))
+    }
+
+    @Test
+    fun `execute dispatches app launch by name and Copilot service controls`() = runTest {
+        assertTrue(executor.execute("launchApp", mapOf("appName" to "Spotify")) is ActionResult.Success)
+        verify { systemSettingsTools.launchApp("Spotify") }
+
+        assertEquals(RiskTier.CONFIRM, executor.riskFor("startCopilotService"))
+        assertEquals(RiskTier.CONFIRM, executor.riskFor("stopCopilotService"))
+        executor.execute("startCopilotService", emptyMap())
+        verify { systemSettingsTools.setCopilotServiceRunning(true) }
+        executor.execute("stopCopilotService", emptyMap())
+        verify { systemSettingsTools.setCopilotServiceRunning(false) }
     }
 }
