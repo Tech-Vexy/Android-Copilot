@@ -30,6 +30,12 @@ interface InferenceEngine {
         userPrompt: String,
     ): Flow<InferenceResult>
 
+    /** Stream a response for screen interaction tasks. */
+    fun streamComputerUseText(
+        systemPrompt: String,
+        userPrompt: String,
+    ): Flow<InferenceResult> = streamText(systemPrompt, userPrompt)
+
     /**
      * Describe an image (e.g. a screenshot). Returns null when the backend
      * does not support vision input.

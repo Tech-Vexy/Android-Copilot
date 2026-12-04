@@ -163,6 +163,7 @@ class AgentRunner @Inject constructor(
             // 2. Build conversation context (last N turns)
             val history = _conversationHistory.value.takeLast(20)
             val contextualPrompt = buildContextualPrompt(history, userText)
+            val useComputerUseModel = isComputerUseRequest(userText)
 
             Timber.d("Agent sendMessage session=%s", sid)
 
@@ -171,7 +172,8 @@ class AgentRunner @Inject constructor(
             var finalSource = InferenceSource.CLOUD
             var failure: AgentEvent.Error? = null
 
-            inferenceEngine.streamText(
+            streamForRequest(
+                useComputerUseModel = useComputerUseModel,
                 systemPrompt = systemPrompt,
                 userPrompt = contextualPrompt,
             ).collect { result ->
@@ -256,7 +258,8 @@ class AgentRunner @Inject constructor(
                 )
                 var followUpText = ""
                 var followUpFailure: AgentEvent.Error? = null
-                inferenceEngine.streamText(
+                streamForRequest(
+                    useComputerUseModel = useComputerUseModel,
                     systemPrompt = buildSystemPrompt(),
                     userPrompt = followUpPrompt,
                 ).collect { result ->
@@ -688,6 +691,19 @@ class AgentRunner @Inject constructor(
         }
     }
 
+    private fun streamForRequest(
+        useComputerUseModel: Boolean,
+        systemPrompt: String,
+        userPrompt: String,
+    ): Flow<InferenceResult> = if (useComputerUseModel) {
+        inferenceEngine.streamComputerUseText(systemPrompt, userPrompt)
+    } else {
+        inferenceEngine.streamText(systemPrompt, userPrompt)
+    }
+
+    private fun isComputerUseRequest(userText: String): Boolean =
+        COMPUTER_USE_INTENT_REGEX.containsMatchIn(userText)
+
     companion object {
         private const val DISTILL_EVERY_N_MESSAGES = 10
 
@@ -706,6 +722,10 @@ class AgentRunner @Inject constructor(
         private const val MAX_AGENT_ACTION_STEPS = 5
         private const val MAX_ACTION_RESULT_CHARS = 500
         private const val UI_REFRESH_TIMEOUT_MS = 1_000L
+        private val COMPUTER_USE_INTENT_REGEX = Regex(
+            "(?i)\\b(tap|click|type|scroll|swipe|select|fill in|open|launch|navigate|press back|press home|press recents|" +
+                "on[- ]screen|screen element|interact with (?:the )?screen)\\b"
+        )
         private val UI_REFRESH_TOOLS = setOf(
             "pressBack", "pressHome", "pressRecents", "scrollDown", "scrollUp",
         )

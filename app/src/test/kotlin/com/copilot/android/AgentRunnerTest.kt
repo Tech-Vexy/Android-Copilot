@@ -128,6 +128,33 @@ class AgentRunnerTest {
     }
 
     @Test
+    fun `screen interaction messages use computer use model and ordinary chat uses chat model`() = runTest {
+        runner.sendMessage("Tap the Continue button").toList()
+
+        assertEquals(1, engine.computerUseStreamCalls)
+        assertEquals(0, engine.streamCalls)
+
+        runner.sendMessage("Explain what an Android activity is").toList()
+
+        assertEquals(1, engine.computerUseStreamCalls)
+        assertEquals(1, engine.streamCalls)
+    }
+
+    @Test
+    fun `computer use follow-up remains routed to computer use model`() = runTest {
+        val actionEngine = FakeInferenceEngine(
+            scriptedResponse = "ACTION:{\"tool\":\"clickText\",\"args\":{\"text\":\"Continue\"}}",
+            latencyMs = 0,
+        )
+        val actionRunner = buildRunner(actionEngine)
+
+        actionRunner.sendMessage("Tap Continue").toList()
+
+        assertEquals(2, actionEngine.computerUseStreamCalls)
+        assertEquals(0, actionEngine.streamCalls)
+    }
+
+    @Test
     fun `inference engine failure emits AgentEvent Error`() = runTest {
         val failingEngine = com.copilot.android.core.inference.FailingOnDeviceFake("ok")
         val failRunner = AgentRunner(
