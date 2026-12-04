@@ -139,7 +139,11 @@ class VoiceInputManager @Inject constructor(
     }
 
     fun stopListening() {
-        if (startRequested || _isListening.value) CopilotVoiceService.stop(context)
+        if (startRequested || _isListening.value) {
+            _isListening.value = false
+            _partialTranscript.value = ""
+            CopilotVoiceService.stop(context)
+        }
     }
 
     internal fun stopListeningFromService() {

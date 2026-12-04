@@ -58,6 +58,7 @@ class VoiceInputManagerTest {
 
         // Simulate STT firing onResults
         manager.startListening()
+        manager.startListeningFromService()
         // Let the transcript collector start before the emit (SharedFlow has no replay)
         testScheduler.advanceUntilIdle()
         // User spoke
@@ -77,6 +78,7 @@ class VoiceInputManagerTest {
     @Test
     fun `isListening reflects STT lifecycle`() = runTest {
         manager.startListening()
+        manager.startListeningFromService()
         fakeListener.onReadyForSpeech(Bundle())
         assertTrue(manager.isListening.value)
 
@@ -87,6 +89,7 @@ class VoiceInputManagerTest {
     @Test
     fun `onError clears listening state`() = runTest {
         manager.startListening()
+        manager.startListeningFromService()
         fakeListener.onReadyForSpeech(Bundle())
         fakeListener.onError(SpeechRecognizer.ERROR_NO_MATCH)
         assertFalse(manager.isListening.value)
@@ -95,6 +98,7 @@ class VoiceInputManagerTest {
     @Test
     fun `stopListening resets state even if STT is mid-utterance`() = runTest {
         manager.startListening()
+        manager.startListeningFromService()
         fakeListener.onReadyForSpeech(Bundle())
         manager.stopListening()
         assertFalse(manager.isListening.value)
