@@ -5,11 +5,11 @@ package com.copilot.android.core.inference
 import android.graphics.Bitmap
 import com.copilot.android.core.InferenceSource
 import com.google.firebase.Firebase
-import com.google.firebase.ai.GenerativeBackend
 import com.google.firebase.ai.InferenceMode
 import com.google.firebase.ai.OnDeviceConfig
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.GenerativeBackend
 import com.google.firebase.ai.type.ImagePart
 import com.google.firebase.ai.type.TextPart
 import com.google.firebase.ai.type.Tool
