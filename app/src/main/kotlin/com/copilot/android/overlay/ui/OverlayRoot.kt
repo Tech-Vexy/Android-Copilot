@@ -77,6 +77,14 @@ fun OverlayRoot(
         onExpandedChanged(isExpanded)
     }
 
+    // Auto-open the panel when the agent is working or needs a decision, so
+    // wake-word and voice-initiated flows are visible without a manual tap.
+    LaunchedEffect(isSending, pendingActions.isNotEmpty(), pendingChoices.isNotEmpty()) {
+        if (isSending || pendingActions.isNotEmpty() || pendingChoices.isNotEmpty()) {
+            viewModel.expand()
+        }
+    }
+
     Box(contentAlignment = Alignment.BottomEnd) {
         AnimatedVisibility(
             visible = isExpanded,
@@ -112,7 +120,12 @@ fun OverlayRoot(
                 isListening = isListening,
                 pendingCount = pendingActions.size,
                 onDrag = onDrag,
-                onTap = viewModel::toggleMic,
+                onTap = {
+                    viewModel.expand()
+                    // Voice-first: start listening on tap, but don't interrupt
+                    // an in-progress wake-word capture.
+                    if (!isListening) viewModel.toggleMic()
+                },
             )
         }
     }
