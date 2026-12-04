@@ -73,14 +73,14 @@ class VoiceInputManager @Inject constructor(
     }
 
     internal fun startListeningFromService() {
-        if (!startRequested || _isListening.value) return
+        if (_isListening.value || recognizer != null) return
+        startRequested = true
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED || !SpeechRecognizer.isRecognitionAvailable(context)
         ) {
             finishCapture()
             return
         }
-        recognizer?.destroy()
         recognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
             setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
@@ -161,6 +161,8 @@ class VoiceInputManager @Inject constructor(
     private fun finishCapture() {
         _isListening.value = false
         _partialTranscript.value = ""
+        recognizer?.destroy()
+        recognizer = null
         startRequested = false
         CopilotVoiceService.stop(context)
     }
