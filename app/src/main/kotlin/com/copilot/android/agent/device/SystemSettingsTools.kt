@@ -8,6 +8,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.provider.Settings
 import android.view.accessibility.AccessibilityNodeInfo
+import com.copilot.android.core.security.AdvancedProtectionPolicy
 import com.copilot.android.core.RiskTier
 import com.copilot.android.core.security.SensitiveAppGuard
 import com.copilot.android.service.CopilotAccessibilityService
@@ -285,26 +286,46 @@ class SystemSettingsTools @Inject constructor(
             .take(5)
     }
 
-    fun clickText(text: String): ActionResult {
+    suspend fun clickText(text: String): ActionResult = clickElement(text = text)
+
+    suspend fun clickElement(
+        text: String? = null,
+        contentDescription: String? = null,
+        viewId: String? = null,
+    ): ActionResult {
+        accessibilityPolicyFailure()?.let { return it }
+        if (listOf(text, contentDescription, viewId).all { it.isNullOrBlank() }) {
+            return ActionResult.Failure("Provide text, contentDescription, or viewId to identify an element")
+        }
         val service = CopilotAccessibilityService.instance
-            ?: return ActionResult.Failure("Accessibility Service not connected")
+            ?: return ActionResult.Failure("Accessibility Service not connected — enable it in Android Settings")
         if (privacyShieldActive(service)) {
             return ActionResult.Failure("Privacy Shield is active — UI interaction is blocked")
         }
-        return if (service.clickNodeWithText(text)) {
-            ActionResult.Success("Clicked '$text'")
+        val clicked = retryAccessibilityAction {
+            AdvancedProtectionPolicy.automationUnavailableMessage(context) == null &&
+                service.clickNode(text, contentDescription, viewId)
+        }
+        accessibilityPolicyFailure()?.let { return it }
+        return if (clicked) {
+            ActionResult.Success("Clicked matching UI element")
         } else {
-            ActionResult.Failure("Could not find clickable element matching '$text'")
+            ActionResult.Failure("Could not find a clickable element matching the supplied UI selector")
         }
     }
 
-    fun typeText(text: String): ActionResult {
+    suspend fun typeText(text: String): ActionResult {
+        accessibilityPolicyFailure()?.let { return it }
         val service = CopilotAccessibilityService.instance
-            ?: return ActionResult.Failure("Accessibility Service not connected")
+            ?: return ActionResult.Failure("Accessibility Service not connected — enable it in Android Settings")
         if (privacyShieldActive(service)) {
             return ActionResult.Failure("Privacy Shield is active — text input is blocked")
         }
-        return if (service.typeText(text)) {
+        val typed = retryAccessibilityAction {
+            AdvancedProtectionPolicy.automationUnavailableMessage(context) == null && service.typeText(text)
+        }
+        accessibilityPolicyFailure()?.let { return it }
+        return if (typed) {
             ActionResult.Success("Typed text into focused field")
         } else {
             ActionResult.Failure("No focused text input field found")
@@ -335,9 +356,13 @@ class SystemSettingsTools @Inject constructor(
         return SensitiveAppGuard.isProtected(packageName)
     }
 
+    private fun accessibilityPolicyFailure(): ActionResult.Failure? =
+        AdvancedProtectionPolicy.automationUnavailableMessage(context)?.let(ActionResult::Failure)
+
     private fun globalAction(action: Int, successMsg: String): ActionResult {
+        accessibilityPolicyFailure()?.let { return it }
         val service = CopilotAccessibilityService.instance
-            ?: return ActionResult.Failure("Accessibility Service not connected")
+            ?: return ActionResult.Failure("Accessibility Service not connected — enable it in Android Settings")
         if (privacyShieldActive(service)) {
             return ActionResult.Failure("Privacy Shield is active — navigation is blocked")
         }
@@ -348,8 +373,9 @@ class SystemSettingsTools @Inject constructor(
     }
 
     private fun scrollCurrentFocus(direction: Int): ActionResult {
+        accessibilityPolicyFailure()?.let { return it }
         val service = CopilotAccessibilityService.instance
-            ?: return ActionResult.Failure("Accessibility Service not connected")
+            ?: return ActionResult.Failure("Accessibility Service not connected — enable it in Android Settings")
         if (privacyShieldActive(service)) {
             return ActionResult.Failure("Privacy Shield is active — scrolling is blocked")
         }
@@ -432,6 +458,7 @@ class SystemSettingsTools @Inject constructor(
             "startCopilotService" to RiskTier.CONFIRM,
             "stopCopilotService" to RiskTier.CONFIRM,
             "clickText" to RiskTier.CONFIRM,
+            "clickElement" to RiskTier.CONFIRM,
             "typeText" to RiskTier.CONFIRM,
             "pressBack" to RiskTier.SAFE,
             "pressHome" to RiskTier.SAFE,

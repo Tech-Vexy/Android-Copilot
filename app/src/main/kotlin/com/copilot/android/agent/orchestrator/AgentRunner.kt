@@ -14,6 +14,7 @@ import com.copilot.android.core.PendingAction
 import com.copilot.android.core.RiskTier
 import com.copilot.android.core.context.ContextFormattingUtil
 import com.copilot.android.core.context.DeviceContextProvider
+import com.copilot.android.core.context.DeviceContextSnapshot
 import com.copilot.android.core.inference.InferenceEngine
 import com.copilot.android.core.inference.InferenceResult
 import com.copilot.android.data.db.MemoryDao
@@ -30,6 +31,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import timber.log.Timber
 import java.util.UUID
@@ -204,21 +206,94 @@ class AgentRunner @Inject constructor(
                 return@flow
             }
 
-            // 4. Extract and dispatch any ACTION:{...} tool calls the model emitted
-            val extraction = extractActions(accumulatedText)
             val agentEvents = mutableListOf<AgentEvent>()
             val resultNotes = mutableListOf<String>()
-            for (action in extraction.actions) {
+            val attemptedActions = mutableSetOf<ActionAttemptKey>()
+            val responseText = StringBuilder()
+            var currentResponse = accumulatedText
+            var actionSteps = 0
+
+            // Execute one action at a time, then give the model the refreshed screen
+            // state before it chooses another step. Risky actions still stop at the
+            // existing user-confirmation gate.
+            while (true) {
+                val extraction = extractActions(currentResponse)
+                if (extraction.cleanedText.isNotBlank()) {
+                    if (responseText.isNotEmpty()) responseText.appendLine()
+                    responseText.append(extraction.cleanedText)
+                }
+
+                val action = extraction.actions.firstOrNull() ?: break
+                if (actionSteps >= MAX_AGENT_ACTION_STEPS) {
+                    resultNotes += "Stopped after $MAX_AGENT_ACTION_STEPS action steps to prevent an unbounded automation loop."
+                    break
+                }
+
+                val beforeAction = contextProvider.snapshot.value
+                val attemptKey = ActionAttemptKey(action.toolName, action.args.toSortedMap(), uiStateKey(beforeAction))
+                if (!attemptedActions.add(attemptKey)) {
+                    resultNotes += "Stopped because the same action was requested again on an unchanged screen."
+                    break
+                }
+
+                actionSteps++
                 val outcome = handleModelAction(action)
                 outcome.event?.let(agentEvents::add)
                 outcome.note?.let(resultNotes::add)
+                if (extraction.actions.size > 1) {
+                    resultNotes += "Additional actions from the same response were held back to avoid acting on stale screen state."
+                }
+                if (!outcome.continueAgent) {
+                    break
+                }
+
+                val updatedSnapshot = awaitActionSnapshot(action, beforeAction)
+                val followUpPrompt = buildActionContinuationPrompt(
+                    userText = userText,
+                    action = action,
+                    result = outcome.note,
+                    snapshot = updatedSnapshot,
+                )
+                var followUpText = ""
+                var followUpFailure: AgentEvent.Error? = null
+                inferenceEngine.streamText(
+                    systemPrompt = buildSystemPrompt(),
+                    userPrompt = followUpPrompt,
+                ).collect { result ->
+                    when (result) {
+                        is InferenceResult.Partial -> {
+                            followUpText += result.token
+                            emit(AgentEvent.Token(result.token))
+                        }
+                        is InferenceResult.Complete -> {
+                            finalSource = result.source
+                            if (result.fullText.isNotBlank() && followUpText.isBlank()) {
+                                followUpText = result.fullText
+                                emit(AgentEvent.Token(result.fullText))
+                            }
+                        }
+                        is InferenceResult.Failure -> {
+                            followUpFailure = AgentEvent.Error(result.message, result.cause)
+                        }
+                    }
+                }
+
+                if (followUpFailure != null) {
+                    agentEvents += followUpFailure!!
+                    break
+                }
+                if (followUpText.isBlank()) {
+                    agentEvents += AgentEvent.Error("Copilot couldn't verify the last action — please check the screen.")
+                    break
+                }
+                currentResponse = followUpText
             }
 
             // 5. Persist cleaned response + emit completion events.
             //    ResponseComplete carries the text with ACTION lines stripped so the
             //    UI can replace the raw streamed tokens with the clean version.
             val finalText = buildString {
-                append(extraction.cleanedText)
+                append(responseText)
                 if (resultNotes.isNotEmpty()) {
                     if (isNotEmpty()) append("\n")
                     append(resultNotes.joinToString("\n"))
@@ -296,7 +371,55 @@ class AgentRunner @Inject constructor(
         return ExtractionResult(cleanedText = cleaned.toString().trimEnd(), actions = actions)
     }
 
-    private data class ActionOutcome(val event: AgentEvent?, val note: String? = null)
+    private data class ActionOutcome(
+        val event: AgentEvent?,
+        val note: String? = null,
+        val continueAgent: Boolean = false,
+    )
+
+    private data class UiStateKey(
+        val foregroundPackage: String?,
+        val visibleText: List<String>,
+        val privacyShieldActive: Boolean,
+    )
+
+    private data class ActionAttemptKey(
+        val toolName: String,
+        val args: Map<String, String>,
+        val state: UiStateKey,
+    )
+
+    private fun uiStateKey(snapshot: DeviceContextSnapshot) = UiStateKey(
+        foregroundPackage = snapshot.foregroundApp?.packageName,
+        visibleText = snapshot.screenText?.visibleText.orEmpty(),
+        privacyShieldActive = snapshot.privacyShield?.active == true,
+    )
+
+    private suspend fun awaitActionSnapshot(
+        action: ModelAction,
+        previous: DeviceContextSnapshot,
+    ): DeviceContextSnapshot {
+        if (action.toolName !in UI_REFRESH_TOOLS) return contextProvider.snapshot.value
+        return withTimeoutOrNull(UI_REFRESH_TIMEOUT_MS) {
+            contextProvider.snapshot.first { it != previous }
+        } ?: contextProvider.snapshot.value
+    }
+
+    private fun buildActionContinuationPrompt(
+        userText: String,
+        action: ModelAction,
+        result: String?,
+        snapshot: DeviceContextSnapshot,
+    ): String = buildString {
+        appendLine("Original user request: $userText")
+        appendLine("Most recent action: ${action.toolName}")
+        appendLine("Action result: ${result.orEmpty().take(MAX_ACTION_RESULT_CHARS)}")
+        appendLine()
+        appendLine(ContextFormattingUtil.format(snapshot))
+        appendLine("Verify whether the original request is complete using this updated device state.")
+        appendLine("If complete, answer briefly without an action. Otherwise, emit at most one next ACTION line.")
+        append("Do not repeat an action unless the updated state shows it did not take effect.")
+    }
 
     /**
      * Routes a model-requested action through the risk-tier gate:
@@ -320,7 +443,11 @@ class AgentRunner @Inject constructor(
                     is ActionResult.Success -> "→ ${result.message}"
                     is ActionResult.Failure -> "⚠️ ${result.message}"
                 }
-                ActionOutcome(AgentEvent.ToolCall(action.toolName, action.args), note)
+                ActionOutcome(
+                    AgentEvent.ToolCall(action.toolName, action.args),
+                    note,
+                    continueAgent = result is ActionResult.Success,
+                )
             }
             else -> {
                 val pending = PendingAction(
@@ -576,6 +703,13 @@ class AgentRunner @Inject constructor(
          */
         private const val ACTION_JSON_MAX_LENGTH = 4096
 
+        private const val MAX_AGENT_ACTION_STEPS = 5
+        private const val MAX_ACTION_RESULT_CHARS = 500
+        private const val UI_REFRESH_TIMEOUT_MS = 1_000L
+        private val UI_REFRESH_TOOLS = setOf(
+            "pressBack", "pressHome", "pressRecents", "scrollDown", "scrollUp",
+        )
+
         /** Matches a whole `ACTION:{...}` JSON payload on its own line. */
         private val ACTION_LINE_REGEX = Regex("""^ACTION:(\s*\{.*\})\s*$""", RegexOption.MULTILINE)
         private val WORKFLOW_TOOLS = setOf(
@@ -612,7 +746,7 @@ Capabilities:
 To perform a device action, emit a line in EXACTLY this format:
 ACTION:{"tool":"<toolName>","args":{"<arg>":"<value>"}}
 Available tools: setWifi, setBluetooth, setBrightness, setDoNotDisturb, setAirplaneMode,
-setRingerMode, setVolume, launchApp, findApp, clickText, typeText, pressBack, pressHome,
+setRingerMode, setVolume, launchApp, findApp, clickText, clickElement, typeText, pressBack, pressHome,
 pressRecents, scrollDown, scrollUp, startCopilotService, stopCopilotService,
 searchContacts, makeCall, sendSms, getAvailableSims,
 play, pause, skipNext, skipPrevious, getPlayingInfo, readNotifications, dismissNotification,
@@ -638,6 +772,7 @@ Behaviour rules:
 - saveWorkflow args: name, triggerPhrase, stepsJson — stepsJson is a JSON array of
   {"toolName":"...","args":{...},"description":"..."} using only the device tools above
 - Never inspect, screenshot, or automate an app while the Privacy Shield is active
+- Prefer clickElement with a visible text label, contentDescription, or viewId when interacting with UI
 - Be concise — this is a device assistant, not a conversational chatbot
 - When context from the device is provided, use it to give relevant answers
 - Format action proposals clearly so the user knows exactly what will happen

@@ -10,6 +10,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.copilot.android.core.context.DeviceContextProvider
 import com.copilot.android.core.context.DeviceContextSnapshot
+import com.copilot.android.core.security.AdvancedProtectionPolicy
 import com.copilot.android.core.security.SensitiveAppGuard
 import dagger.hilt.android.AndroidEntryPoint
 import timber.log.Timber
@@ -37,7 +38,8 @@ class CopilotAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         serviceInfo = serviceInfo.apply {
-            eventTypes = AccessibilityEvent.TYPES_ALL_MASK
+            eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
             feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
             flags = AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
                 AccessibilityServiceInfo.FLAG_REQUEST_ENHANCED_WEB_ACCESSIBILITY or
@@ -116,6 +118,11 @@ class CopilotAccessibilityService : AccessibilityService() {
             DeviceContextSnapshot.PrivacyShield(active = false)
         )
 
+        if (AdvancedProtectionPolicy.automationUnavailableMessage(applicationContext) != null) {
+            contextProvider.updateScreenText(null)
+            return
+        }
+
         val rootNode = rootInActiveWindow
         if (rootNode == null) {
             contextProvider.updateScreenText(null)
@@ -166,8 +173,8 @@ class CopilotAccessibilityService : AccessibilityService() {
     }
 
     fun performGlobal(action: Int): Boolean {
-        if (isShieldedNow()) {
-            Timber.w("Global action blocked by privacy shield")
+        if (isShieldedNow() || isAdvancedProtectionRestricted()) {
+            Timber.w("Global action blocked by screen-access policy")
             return false
         }
         return try {
@@ -179,34 +186,88 @@ class CopilotAccessibilityService : AccessibilityService() {
     }
 
     fun clickNodeWithText(text: String): Boolean {
-        if (isShieldedNow()) return false
+        return clickNode(text = text)
+    }
+
+    fun clickNode(
+        text: String? = null,
+        contentDescription: String? = null,
+        viewId: String? = null,
+    ): Boolean {
+        if (isShieldedNow() || isAdvancedProtectionRestricted()) return false
+        if (listOf(text, contentDescription, viewId).all { it.isNullOrBlank() }) return false
         val root = rootInActiveWindow ?: return false
         return try {
-            val nodes = root.findAccessibilityNodeInfosByText(text)
-            val clickable = nodes?.firstOrNull {
-                it.isClickable || it.parent?.isClickable == true
-            }
-            clickable?.let {
-                (it.takeIf { n -> n.isClickable } ?: it.parent)
-                    .performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            } == true
+            clickMatchingNode(root, text, contentDescription, viewId, 0)
         } catch (e: Exception) {
-            Timber.e(e, "clickNodeWithText failed")
+            Timber.e(e, "clickNode failed")
             false
         } finally {
             root.recycle()
         }
     }
 
+    private fun clickMatchingNode(
+        node: AccessibilityNodeInfo,
+        text: String?,
+        contentDescription: String?,
+        viewId: String?,
+        depth: Int,
+    ): Boolean {
+        if (depth > MAX_NODE_SEARCH_DEPTH) return false
+
+        val matches = (!text.isNullOrBlank() && node.text?.contains(text, ignoreCase = true) == true) ||
+            (!contentDescription.isNullOrBlank() &&
+                node.contentDescription?.contains(contentDescription, ignoreCase = true) == true) ||
+            (!viewId.isNullOrBlank() && node.viewIdResourceName == viewId)
+        if (matches && clickNodeOrClickableAncestor(node)) return true
+
+        for (index in 0 until node.childCount) {
+            val child = node.getChild(index) ?: continue
+            try {
+                if (clickMatchingNode(child, text, contentDescription, viewId, depth + 1)) return true
+            } finally {
+                child.recycle()
+            }
+        }
+        return false
+    }
+
+    private fun clickNodeOrClickableAncestor(node: AccessibilityNodeInfo): Boolean {
+        var current = node
+        var ownsCurrent = false
+        repeat(MAX_CLICK_ANCESTOR_DEPTH) {
+            if (current.isClickable) {
+                val clicked = try {
+                    current.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                } finally {
+                    if (ownsCurrent) current.recycle()
+                }
+                return clicked
+            }
+
+            val parent = current.parent
+            if (ownsCurrent) current.recycle()
+            current = parent ?: return false
+            ownsCurrent = true
+        }
+        if (ownsCurrent) current.recycle()
+        return false
+    }
+
     fun typeText(text: String): Boolean {
-        if (isShieldedNow()) return false
+        if (isShieldedNow() || isAdvancedProtectionRestricted()) return false
         val root = rootInActiveWindow ?: return false
         return try {
-            val focusedNode = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            val focusedNode = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
             val args = android.os.Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
             }
-            focusedNode?.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) == true
+            try {
+                focusedNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            } finally {
+                focusedNode.recycle()
+            }
         } catch (e: Exception) {
             Timber.e(e, "typeText failed")
             false
@@ -218,8 +279,8 @@ class CopilotAccessibilityService : AccessibilityService() {
     /** Takes a screenshot and returns it as a Bitmap. Requires API 30+. */
     fun takeScreenshotCompat(callback: (Bitmap?) -> Unit) {
         val foregroundPackage = contextProvider.snapshot.value.foregroundApp?.packageName
-        if (SensitiveAppGuard.isProtected(foregroundPackage)) {
-            Timber.w("Screenshot blocked by privacy shield for %s", foregroundPackage)
+        if (SensitiveAppGuard.isProtected(foregroundPackage) || isAdvancedProtectionRestricted()) {
+            Timber.w("Screenshot blocked by screen-access policy for %s", foregroundPackage)
             callback(null)
             return
         }
@@ -244,12 +305,17 @@ class CopilotAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun isAdvancedProtectionRestricted(): Boolean =
+        AdvancedProtectionPolicy.automationUnavailableMessage(applicationContext) != null
+
     // -----------------------------------------------------------------------
     // Singleton access
     // -----------------------------------------------------------------------
 
     companion object {
         private const val CONTENT_THROTTLE_MS = 200L
+        private const val MAX_NODE_SEARCH_DEPTH = 30
+        private const val MAX_CLICK_ANCESTOR_DEPTH = 10
 
         @Volatile
         var instance: CopilotAccessibilityService? = null

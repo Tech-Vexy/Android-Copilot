@@ -7,10 +7,13 @@ import com.copilot.android.agent.workflow.StepResult
 import com.copilot.android.agent.workflow.WorkflowAgent
 import com.copilot.android.agent.workflow.WorkflowRunResult
 import com.copilot.android.core.AgentEvent
+import com.copilot.android.core.InferenceSource
 import com.copilot.android.core.RiskTier
 import com.copilot.android.core.context.DeviceContextProvider
 import com.copilot.android.core.context.DeviceContextSnapshot
 import com.copilot.android.core.inference.FakeInferenceEngine
+import com.copilot.android.core.inference.InferenceEngine
+import com.copilot.android.core.inference.InferenceResult
 import com.copilot.android.data.db.MemoryDao
 import com.copilot.android.data.db.WorkflowEntity
 import com.copilot.android.data.prefs.CopilotPreferences
@@ -18,7 +21,9 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
@@ -32,6 +37,7 @@ class AgentRunnerTest {
 
     private lateinit var engine: FakeInferenceEngine
     private lateinit var contextProvider: DeviceContextProvider
+    private lateinit var snapshotState: MutableStateFlow<DeviceContextSnapshot>
     private lateinit var sessionRepo: RoomSessionRepository
     private lateinit var memoryDao: MemoryDao
     private lateinit var preferences: CopilotPreferences
@@ -44,8 +50,9 @@ class AgentRunnerTest {
     fun setUp() {
         engine = FakeInferenceEngine(scriptedResponse = "Sure, I can help with that.", latencyMs = 0)
 
+        snapshotState = MutableStateFlow(DeviceContextSnapshot())
         contextProvider = mockk {
-            every { snapshot } returns MutableStateFlow(DeviceContextSnapshot())
+            every { snapshot } returns snapshotState
         }
 
         sessionRepo = mockk {
@@ -77,7 +84,7 @@ class AgentRunnerTest {
         runner = buildRunner(engine)
     }
 
-    private fun buildRunner(e: FakeInferenceEngine) = AgentRunner(
+    private fun buildRunner(e: InferenceEngine) = AgentRunner(
         inferenceEngine = e,
         contextProvider = contextProvider,
         sessionRepository = sessionRepo,
@@ -168,6 +175,69 @@ class AgentRunnerTest {
         val complete = events.filterIsInstance<AgentEvent.ResponseComplete>().first()
         assertFalse(complete.fullText.contains("ACTION:"))
         assertTrue(complete.fullText.contains("done"))
+    }
+
+    @Test
+    fun `successful action continues from refreshed device context`() = runTest {
+        val inference = ScriptedAgentInferenceEngine(
+            listOf(
+                "ACTION:{\"tool\":\"pressBack\",\"args\":{}}",
+                "The home screen is now visible.",
+            ),
+        )
+        coEvery { actionExecutor.execute("pressBack", any()) } coAnswers {
+            val before = snapshotState.value
+            snapshotState.value = before.copy(
+                timestamp = before.timestamp + 1,
+                screenText = DeviceContextSnapshot.ScreenText(
+                    nodeCount = 1,
+                    visibleText = listOf("Home screen"),
+                    maxDepth = 1,
+                ),
+            )
+            ActionResult.Success("Returned to home")
+        }
+        val r = buildRunner(inference)
+
+        val events = r.sendMessage("go back to the home screen").toList()
+
+        coVerify(exactly = 1) { actionExecutor.execute("pressBack", any()) }
+        assertEquals(2, inference.streamCalls)
+        assertTrue(inference.userPrompts[1].contains("Home screen"))
+        assertTrue(events.filterIsInstance<AgentEvent.ResponseComplete>().single().fullText.contains("home screen"))
+    }
+
+    @Test
+    fun `repeated action on unchanged screen is stopped`() = runTest {
+        val repeatedAction = "ACTION:{\"tool\":\"findApp\",\"args\":{\"query\":\"Maps\"}}"
+        val inference = ScriptedAgentInferenceEngine(listOf(repeatedAction, repeatedAction))
+        val r = buildRunner(inference)
+
+        val events = r.sendMessage("find Maps").toList()
+
+        coVerify(exactly = 1) { actionExecutor.execute("findApp", mapOf("query" to "Maps")) }
+        assertTrue(
+            events.filterIsInstance<AgentEvent.ResponseComplete>().single().fullText
+                .contains("same action was requested again"),
+        )
+    }
+
+    @Test
+    fun `action loop stops at the configured step limit`() = runTest {
+        val responses = (1..6).map { index ->
+            "ACTION:{\"tool\":\"findApp\",\"args\":{\"query\":\"app$index\"}}"
+        }
+        val inference = ScriptedAgentInferenceEngine(responses)
+        val r = buildRunner(inference)
+
+        val events = r.sendMessage("keep searching").toList()
+
+        coVerify(exactly = 5) { actionExecutor.execute("findApp", any()) }
+        assertEquals(6, inference.streamCalls)
+        assertTrue(
+            events.filterIsInstance<AgentEvent.ResponseComplete>().single().fullText
+                .contains("Stopped after 5 action steps"),
+        )
     }
 
     @Test
@@ -370,5 +440,24 @@ class AgentRunnerTest {
         assertTrue(r.pendingActions.value.isEmpty())
         assertFalse(r.sessionId == oldSessionId)
         coVerify(timeout = 2000) { preferences.setCurrentSessionId(r.sessionId) }
+    }
+}
+
+private class ScriptedAgentInferenceEngine(
+    private val responses: List<String>,
+) : InferenceEngine {
+    var streamCalls = 0
+        private set
+    val userPrompts = mutableListOf<String>()
+
+    override suspend fun generateText(systemPrompt: String, userPrompt: String): InferenceResult =
+        InferenceResult.Complete(responses.first(), InferenceSource.ON_DEVICE)
+
+    override fun streamText(systemPrompt: String, userPrompt: String): Flow<InferenceResult> = flow {
+        val index = streamCalls++
+        userPrompts += userPrompt
+        val response = responses.getOrElse(index) { responses.last() }
+        emit(InferenceResult.Partial(response))
+        emit(InferenceResult.Complete(response, InferenceSource.ON_DEVICE))
     }
 }

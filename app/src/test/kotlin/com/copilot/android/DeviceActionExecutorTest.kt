@@ -32,8 +32,9 @@ class DeviceActionExecutorTest {
             every { launchApp(any()) } returns ActionResult.Success("launched")
             every { setCopilotServiceRunning(any()) } returns ActionResult.Success("service updated")
             every { findAppByName(any()) } returns listOf(AppInfo("com.spotify.music", "Spotify"))
-            every { clickText(any()) } returns ActionResult.Success("clicked")
-            every { typeText(any()) } returns ActionResult.Success("typed")
+            coEvery { clickText(any()) } returns ActionResult.Success("clicked")
+            coEvery { clickElement(any(), any(), any()) } returns ActionResult.Success("clicked")
+            coEvery { typeText(any()) } returns ActionResult.Success("typed")
         }
         contactsTools = mockk {
             every { searchContacts(any()) } returns emptyList()
@@ -134,11 +135,24 @@ class DeviceActionExecutorTest {
 
         val clickRes = executor.execute("clickText", mapOf("text" to "Send"))
         assertTrue(clickRes is ActionResult.Success)
-        verify { systemSettingsTools.clickText("Send") }
+        coVerify { systemSettingsTools.clickText("Send") }
 
         val typeRes = executor.execute("typeText", mapOf("text" to "Hello"))
         assertTrue(typeRes is ActionResult.Success)
-        verify { systemSettingsTools.typeText("Hello") }
+        coVerify { systemSettingsTools.typeText("Hello") }
+
+        val elementRes = executor.execute(
+            "clickElement",
+            mapOf("viewId" to "com.example:id/continue"),
+        )
+        assertTrue(elementRes is ActionResult.Success)
+        coVerify {
+            systemSettingsTools.clickElement(
+                text = null,
+                contentDescription = null,
+                viewId = "com.example:id/continue",
+            )
+        }
 
         val screenRes = executor.execute("describeScreen", emptyMap())
         assertTrue(screenRes is ActionResult.Success)

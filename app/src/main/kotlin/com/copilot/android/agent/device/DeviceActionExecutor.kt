@@ -90,6 +90,11 @@ class DeviceActionExecutor @Inject constructor(
             val text = args["text"] ?: return ActionResult.Failure("Missing required arg: text")
             systemSettingsTools.clickText(text)
         }
+        "clickElement" -> systemSettingsTools.clickElement(
+            text = args["text"],
+            contentDescription = args["contentDescription"],
+            viewId = args["viewId"],
+        )
         "typeText" -> {
             val text = args["text"] ?: return ActionResult.Failure("Missing required arg: text")
             systemSettingsTools.typeText(text)
