@@ -78,7 +78,10 @@ class AgentRunnerTest {
             coEvery { forgetFacts(any()) } returns "Forgot"
         }
 
-        workflowAgent = mockk(relaxed = true)
+        workflowAgent = mockk(relaxed = true) {
+            // Relaxed mocks return a chained mock for nullable types — force null.
+            coEvery { matchTrigger(any()) } returns null
+        }
 
         runner = buildRunner(engine)
     }
