@@ -333,7 +333,7 @@ class AgentRunner @Inject constructor(
                     attemptedActions = attemptedActions.toSet(),
                 ),
             )
-            outcome.event?.let(emit)
+            outcome.event?.let { emit(it) }
             outcome.note?.let(resultNotes::add)
             if (actions.size > 1) {
                 resultNotes += "Additional actions from the same response were held back to avoid acting on stale screen state."
@@ -395,7 +395,7 @@ class AgentRunner @Inject constructor(
                 append(resultNotes.joinToString("\n"))
             }
         }.trim()
-        return AgentTurnResult(finalText = finalText, source = finalSource)
+        return AgentTurnResult(fullText = finalText, source = finalSource)
     }
 
     /**
@@ -813,7 +813,7 @@ class AgentRunner @Inject constructor(
         val action = ModelAction(context.toolName, resolvedArgs)
         val beforeSnapshot = contextProvider.snapshot.value
         val outcome = handleModelAction(action, context.resume)
-        outcome.event?.let(emit)
+        outcome.event?.let { emit(it) }
 
         if (outcome.continueAgent) {
             val updatedSnapshot = awaitActionSnapshot(action, beforeSnapshot)
