@@ -68,6 +68,15 @@ Inference may use a cloud Gemini model when on-device inference is unavailable;
 web search and URL reading use cloud services. Avoid sending credentials or
 other sensitive information to the assistant.
 
+## Background reliability
+
+The overlay runs in a sticky foreground service and is requested again after
+device boot when overlay access is available. Voice capture uses a separate
+microphone foreground service only while processing a user-requested voice
+command, so the boot-started overlay service does not claim microphone access.
+Android may still stop an app under memory pressure, and users' force-stop or
+device-specific battery controls cannot be overridden by an ordinary app.
+
 ## Tests and CI
 
 Run unit tests with:
