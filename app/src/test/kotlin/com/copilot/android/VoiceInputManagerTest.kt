@@ -1,8 +1,10 @@
 package com.copilot.android.voice
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.speech.SpeechRecognizer
+import androidx.core.content.ContextCompat
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
@@ -34,6 +36,9 @@ class VoiceInputManagerTest {
         // Mock SpeechRecognizer static availability + factory
         mockkStatic(SpeechRecognizer::class)
         every { SpeechRecognizer.isRecognitionAvailable(any()) } returns true
+        mockkStatic(ContextCompat::class)
+        every { ContextCompat.checkSelfPermission(any(), any()) } returns PackageManager.PERMISSION_GRANTED
+        every { ContextCompat.startForegroundService(any(), any()) } returns mockk()
 
         val recognizer = mockk<SpeechRecognizer>(relaxed = true)
         every { recognizer.setRecognitionListener(any()) } answers {
@@ -48,6 +53,7 @@ class VoiceInputManagerTest {
     @After
     fun tearDown() {
         unmockkStatic(SpeechRecognizer::class)
+        unmockkStatic(ContextCompat::class)
     }
 
     @Test
