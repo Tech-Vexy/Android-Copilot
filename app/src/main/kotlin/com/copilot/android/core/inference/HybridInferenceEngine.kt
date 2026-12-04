@@ -5,6 +5,7 @@ package com.copilot.android.core.inference
 import android.graphics.Bitmap
 import com.copilot.android.core.InferenceSource
 import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeBackend
 import com.google.firebase.ai.InferenceMode
 import com.google.firebase.ai.OnDeviceConfig
 import com.google.firebase.ai.ai
@@ -34,8 +35,12 @@ import javax.inject.Singleton
 @Singleton
 class HybridInferenceEngine @Inject constructor() : InferenceEngine {
 
+    private val firebaseAI by lazy {
+        Firebase.ai(backend = GenerativeBackend.agentPlatform())
+    }
+
     private val model by lazy {
-        Firebase.ai().generativeModel(
+        firebaseAI.generativeModel(
             modelName = "gemini-2.5-flash-lite",
             onDeviceConfig = OnDeviceConfig(InferenceMode.PREFER_ON_DEVICE),
         )
@@ -46,7 +51,7 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
      * ground against the live web, so search/URL tasks always run here.
      */
     private val groundedModel by lazy {
-        Firebase.ai().generativeModel(
+        firebaseAI.generativeModel(
             modelName = "gemini-2.5-flash",
             tools = listOf(Tool.googleSearch(), Tool.urlContext()),
         )

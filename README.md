@@ -24,12 +24,15 @@ background service—not services owned by other apps.
 - Android Studio or another Android development environment with JDK 17.
 - Android SDK 36 (the app compiles with SDK 36, targets SDK 35, and supports
   Android 8.0 / API 26 and later).
-- A Firebase project configured for Firebase AI Logic for model-backed features.
+- A Firebase project configured for Firebase AI Logic with the Agent Platform
+  Gemini API backend (formerly Vertex AI), not the Gemini Developer API through
+  Google AI Studio.
 
 ## Configure and run
 
 1. Register an Android app with application ID `com.copilot.android` in your
-   Firebase project and enable Firebase AI Logic.
+   Firebase project and enable Firebase AI Logic with the Agent Platform Gemini
+   API backend (formerly Vertex AI).
 2. Download that app's `google-services.json` into `app/google-services.json`.
    This file is ignored by Git; do not commit it.
 3. Build and install a debug APK:
