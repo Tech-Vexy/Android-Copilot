@@ -10,7 +10,6 @@ import com.copilot.android.core.PendingAction
 import com.copilot.android.core.tts.TtsManager
 import com.copilot.android.data.prefs.CopilotPreferences
 import com.copilot.android.voice.VoiceInputManager
-import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -20,14 +19,12 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import timber.log.Timber
-import javax.inject.Inject
 
 /**
  * ViewModel for the overlay chat panel.
  * Bridges user input (text + voice) → [AgentRunner] → chat message list & pending actions.
  */
-@HiltViewModel
-class OverlayViewModel @Inject constructor(
+class OverlayViewModel(
     private val agentRunner: AgentRunner,
     private val voiceInputManager: VoiceInputManager,
     private val ttsManager: TtsManager,

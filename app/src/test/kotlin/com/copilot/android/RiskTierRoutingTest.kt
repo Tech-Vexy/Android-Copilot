@@ -31,9 +31,21 @@ class RiskTierRoutingTest {
     }
 
     @Test
-    fun `navigation and media tools are safe`() {
-        listOf("pressBack", "pressHome", "pressRecents", "scrollDown", "scrollUp", "launchApp", "findApp")
+    fun `navigation and app search are safe while app launch requires confirmation`() {
+        listOf("pressBack", "pressHome", "pressRecents", "scrollDown", "scrollUp", "findApp")
             .forEach { assertEquals(RiskTier.SAFE, SystemSettingsTools.TOOL_RISKS[it]) }
+        assertEquals(RiskTier.CONFIRM, SystemSettingsTools.TOOL_RISKS["launchApp"])
+    }
+
+    @Test
+    fun `all setting changes and Copilot service controls require confirmation`() {
+        listOf(
+            "setWifi", "setBluetooth", "setBrightness", "setDoNotDisturb",
+            "setAirplaneMode", "setRingerMode", "setVolume",
+            "startCopilotService", "stopCopilotService",
+        ).forEach { tool ->
+            assertTrue("$tool must require confirmation", SystemSettingsTools.TOOL_RISKS[tool] != RiskTier.SAFE)
+        }
     }
 
     @Test
@@ -48,6 +60,7 @@ class RiskTierRoutingTest {
             "setWifi", "setBluetooth", "setBrightness", "setDoNotDisturb",
             "setAirplaneMode", "setRingerMode", "setVolume", "launchApp",
             "findApp", "clickText", "typeText",
+            "startCopilotService", "stopCopilotService",
             "pressBack", "pressHome", "pressRecents", "scrollDown", "scrollUp",
         )
         declaredTools.forEach { assertTrue(SystemSettingsTools.TOOL_RISKS.containsKey(it)) }

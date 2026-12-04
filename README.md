@@ -1,0 +1,79 @@
+# Android Copilot
+
+Android Copilot is a Kotlin assistant for Android with a floating overlay, voice
+interaction, and tools for common device actions.
+
+## Features
+
+- Floating assistant bubble and chat interface.
+- Voice input and text-to-speech responses.
+- Hybrid Gemini inference: prefers on-device Gemini Nano when available and can
+  fall back to cloud inference. Web search and URL reading use cloud tools.
+- Device actions such as launching apps, interacting with the focused text field,
+  controlling supported settings, and managing notifications.
+- Contact, call, SMS, and media actions where supported and permitted.
+- Saved workflows, memory, and a configurable Privacy Shield.
+- Confirmation before app launches, settings changes, and other sensitive actions.
+
+Android limits what ordinary apps can control. Copilot opens system settings
+panels when Android restricts a direct change, and can start or stop only its own
+background service—not services owned by other apps.
+
+## Requirements
+
+- Android Studio or another Android development environment with JDK 17.
+- Android SDK 36 (the app compiles with SDK 36, targets SDK 35, and supports
+  Android 8.0 / API 26 and later).
+- A Firebase project configured for Firebase AI Logic for model-backed features.
+
+## Configure and run
+
+1. Register an Android app with application ID `com.copilot.android` in your
+   Firebase project and enable Firebase AI Logic.
+2. Download that app's `google-services.json` into `app/google-services.json`.
+   This file is ignored by Git; do not commit it.
+3. Build and install a debug APK:
+
+   ```sh
+   ./gradlew assembleDebug
+   ./gradlew installDebug
+   ```
+
+On first launch, follow onboarding and grant only the permissions needed for the
+features you want. Accessibility, notification-listener, and display-over-other-
+apps access are enabled through Android settings. Microphone, contacts, calling,
+and SMS use Android runtime permissions.
+
+## Permissions and privacy
+
+The Accessibility Service can inspect visible UI text and interact with controls
+in other apps, including entering text into the currently focused field. The
+Notification Listener can read and manage notifications. Enable these system
+privileges only if you are comfortable with their access.
+
+The Privacy Shield blocks screen inspection and UI automation for built-in
+sensitive apps and apps you add to the protected list. It also excludes
+notifications from protected apps and redacts detected one-time verification
+codes. Screens marked secure by Android are not captured or inspected.
+
+Inference may use a cloud Gemini model when on-device inference is unavailable;
+web search and URL reading use cloud services. Avoid sending credentials or
+other sensitive information to the assistant.
+
+## Tests and CI
+
+Run unit tests with:
+
+```sh
+./gradlew testDebugUnitTest
+```
+
+The **Android APK** GitHub Actions workflow runs tests and builds ABI-specific
+debug APKs for pull requests. It uploads the APKs as workflow artifacts.
+Release builds require repository secrets for Firebase configuration and
+Android signing; see `.github/workflows/android-apk.yml` for the expected secret
+names and workflow details.
+
+## License
+
+See [LICENSE](LICENSE).

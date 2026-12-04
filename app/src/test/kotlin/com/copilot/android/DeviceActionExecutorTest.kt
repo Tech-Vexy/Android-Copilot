@@ -30,9 +30,11 @@ class DeviceActionExecutorTest {
         systemSettingsTools = mockk {
             every { setVolume(any(), any()) } returns ActionResult.Success("volume set")
             every { launchApp(any()) } returns ActionResult.Success("launched")
+            every { setCopilotServiceRunning(any()) } returns ActionResult.Success("service updated")
             every { findAppByName(any()) } returns listOf(AppInfo("com.spotify.music", "Spotify"))
-            every { clickText(any()) } returns ActionResult.Success("clicked")
-            every { typeText(any()) } returns ActionResult.Success("typed")
+            coEvery { clickText(any()) } returns ActionResult.Success("clicked")
+            coEvery { clickElement(any(), any(), any()) } returns ActionResult.Success("clicked")
+            coEvery { typeText(any()) } returns ActionResult.Success("typed")
         }
         contactsTools = mockk {
             every { searchContacts(any()) } returns emptyList()
@@ -49,8 +51,9 @@ class DeviceActionExecutorTest {
     }
 
     @Test
-    fun `riskFor returns SAFE for read-only and benign tools`() {
-        assertEquals(RiskTier.SAFE, executor.riskFor("setVolume"))
+    fun `riskFor returns confirmation for settings changes`() {
+        assertEquals(RiskTier.CONFIRM, executor.riskFor("setVolume"))
+        assertEquals(RiskTier.CONFIRM, executor.riskFor("launchApp"))
         assertEquals(RiskTier.SAFE, executor.riskFor("searchContacts"))
         assertEquals(RiskTier.SAFE, executor.riskFor("play"))
         assertEquals(RiskTier.SAFE, executor.riskFor("undoLast"))
@@ -132,11 +135,24 @@ class DeviceActionExecutorTest {
 
         val clickRes = executor.execute("clickText", mapOf("text" to "Send"))
         assertTrue(clickRes is ActionResult.Success)
-        verify { systemSettingsTools.clickText("Send") }
+        coVerify { systemSettingsTools.clickText("Send") }
 
         val typeRes = executor.execute("typeText", mapOf("text" to "Hello"))
         assertTrue(typeRes is ActionResult.Success)
-        verify { systemSettingsTools.typeText("Hello") }
+        coVerify { systemSettingsTools.typeText("Hello") }
+
+        val elementRes = executor.execute(
+            "clickElement",
+            mapOf("viewId" to "com.example:id/continue"),
+        )
+        assertTrue(elementRes is ActionResult.Success)
+        coVerify {
+            systemSettingsTools.clickElement(
+                text = null,
+                contentDescription = null,
+                viewId = "com.example:id/continue",
+            )
+        }
 
         val screenRes = executor.execute("describeScreen", emptyMap())
         assertTrue(screenRes is ActionResult.Success)
@@ -146,5 +162,18 @@ class DeviceActionExecutorTest {
         val proofRes = executor.execute("proofreadText", mapOf("text" to "teh text"))
         assertTrue(proofRes is ActionResult.Success)
         assertTrue((proofRes as ActionResult.Success).message.contains("Fixed text"))
+    }
+
+    @Test
+    fun `execute dispatches app launch by name and Copilot service controls`() = runTest {
+        assertTrue(executor.execute("launchApp", mapOf("appName" to "Spotify")) is ActionResult.Success)
+        verify { systemSettingsTools.launchApp("Spotify") }
+
+        assertEquals(RiskTier.CONFIRM, executor.riskFor("startCopilotService"))
+        assertEquals(RiskTier.CONFIRM, executor.riskFor("stopCopilotService"))
+        executor.execute("startCopilotService", emptyMap())
+        verify { systemSettingsTools.setCopilotServiceRunning(true) }
+        executor.execute("stopCopilotService", emptyMap())
+        verify { systemSettingsTools.setCopilotServiceRunning(false) }
     }
 }

@@ -2,17 +2,17 @@ package com.copilot.android.agent.device
 
 import android.accessibilityservice.AccessibilityService
 import android.app.NotificationManager
-import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.media.AudioManager
-import android.net.wifi.WifiManager
+import android.os.Build
 import android.provider.Settings
 import android.view.accessibility.AccessibilityNodeInfo
+import com.copilot.android.core.security.AdvancedProtectionPolicy
 import com.copilot.android.core.RiskTier
 import com.copilot.android.core.security.SensitiveAppGuard
 import com.copilot.android.service.CopilotAccessibilityService
+import com.copilot.android.service.CopilotService
 import dagger.hilt.android.qualifiers.ApplicationContext
 import timber.log.Timber
 import javax.inject.Inject
@@ -22,9 +22,8 @@ import javax.inject.Singleton
  * Device Action tools for system settings control and app navigation.
  *
  * Risk tiers:
- *  SAFE (execute immediately):   setBrightness, setRingerMode, setVolume,
- *                                  launchApp, pressBack, pressHome, pressRecents, scrollScreen
- *  CONFIRM (confirm once):       setWifi, setBluetooth
+ *  SAFE (execute immediately):   findApp, pressBack, pressHome, pressRecents, scrollScreen
+ *  CONFIRM (confirm once):       settings changes, app launch, UI entry, Copilot service
  *  IRREVERSIBLE (always confirm): setDoNotDisturb, setAirplaneMode
  */
 @Singleton
@@ -41,12 +40,17 @@ class SystemSettingsTools @Inject constructor(
 
     fun setWifi(enabled: Boolean): ActionResult {
         return try {
-            // On API 29+, apps cannot change WiFi directly — must open Settings
-            val intent = Intent(Settings.Panel.ACTION_WIFI).apply {
+            // Android 10+ restricts apps from changing Wi-Fi directly.
+            val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                Settings.Panel.ACTION_WIFI
+            } else {
+                Settings.ACTION_WIFI_SETTINGS
+            }
+            val intent = Intent(action).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
             }
             context.startActivity(intent)
-            ActionResult.Success("WiFi settings opened — please toggle ${if (enabled) "on" else "off"}")
+            ActionResult.Success("Wi-Fi controls opened — please turn it ${if (enabled) "on" else "off"}")
         } catch (e: Exception) {
             Timber.e(e, "setWifi failed")
             ActionResult.Failure("Cannot control WiFi on this device: ${e.message}")
@@ -59,15 +63,15 @@ class SystemSettingsTools @Inject constructor(
 
     fun setBluetooth(enabled: Boolean): ActionResult {
         return try {
-            val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
-                ?: return ActionResult.Failure("Bluetooth not available")
-            @Suppress("DEPRECATION")
-            val success = if (enabled) adapter.enable() else adapter.disable()
-            if (success) ActionResult.Success("Bluetooth ${if (enabled) "enabled" else "disabled"}")
-            else ActionResult.Failure("Failed to change Bluetooth state (may need system permission)")
-        } catch (e: SecurityException) {
-            Timber.e(e, "setBluetooth permission denied")
-            ActionResult.Failure("Bluetooth permission denied")
+            // Toggling Bluetooth directly is restricted for ordinary apps on
+            // current Android versions; leave the state change to the user.
+            context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            })
+            ActionResult.Success("Bluetooth controls opened — please turn it ${if (enabled) "on" else "off"}")
+        } catch (e: Exception) {
+            Timber.e(e, "setBluetooth failed")
+            ActionResult.Failure("Cannot open Bluetooth controls: ${e.message}")
         }
     }
 
@@ -244,39 +248,84 @@ class SystemSettingsTools @Inject constructor(
         }
     }
 
+    /**
+     * Starts/stops only Copilot's own foreground service. Android does not
+     * allow an ordinary app to start or stop services owned by other apps.
+     */
+    fun setCopilotServiceRunning(running: Boolean): ActionResult {
+        return try {
+            if (running) {
+                if (!Settings.canDrawOverlays(context)) {
+                    return ActionResult.Failure(
+                        "Overlay permission is required to start Copilot's background service"
+                    )
+                }
+                CopilotService.start(context)
+                ActionResult.Success("Copilot background service start requested")
+            } else {
+                CopilotService.stop(context)
+                ActionResult.Success("Copilot background service stop requested")
+            }
+        } catch (e: Exception) {
+            Timber.e(e, "setCopilotServiceRunning failed")
+            ActionResult.Failure("Could not ${if (running) "start" else "stop"} Copilot's service: ${e.message}")
+        }
+    }
+
     /** Fuzzy app search by label — returns matching package names. */
     fun findAppByName(query: String): List<AppInfo> {
         val pm = context.packageManager
-        return pm.getInstalledApplications(PackageManager.GET_META_DATA)
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return pm.queryIntentActivities(launcherIntent, 0)
+            .map { it.activityInfo }
+            .distinctBy { it.packageName }
             .mapNotNull { info ->
                 val label = info.loadLabel(pm).toString()
-                if (label.contains(query, ignoreCase = true)) {
-                    AppInfo(packageName = info.packageName, label = label)
-                } else null
+                if (label.contains(query, ignoreCase = true)) AppInfo(info.packageName, label) else null
             }
             .take(5)
     }
 
-    fun clickText(text: String): ActionResult {
+    suspend fun clickText(text: String): ActionResult = clickElement(text = text)
+
+    suspend fun clickElement(
+        text: String? = null,
+        contentDescription: String? = null,
+        viewId: String? = null,
+    ): ActionResult {
+        accessibilityPolicyFailure()?.let { return it }
+        if (listOf(text, contentDescription, viewId).all { it.isNullOrBlank() }) {
+            return ActionResult.Failure("Provide text, contentDescription, or viewId to identify an element")
+        }
         val service = CopilotAccessibilityService.instance
-            ?: return ActionResult.Failure("Accessibility Service not connected")
+            ?: return ActionResult.Failure("Accessibility Service not connected — enable it in Android Settings")
         if (privacyShieldActive(service)) {
             return ActionResult.Failure("Privacy Shield is active — UI interaction is blocked")
         }
-        return if (service.clickNodeWithText(text)) {
-            ActionResult.Success("Clicked '$text'")
+        val clicked = retryAccessibilityAction {
+            AdvancedProtectionPolicy.automationUnavailableMessage(context) == null &&
+                service.clickNode(text, contentDescription, viewId)
+        }
+        accessibilityPolicyFailure()?.let { return it }
+        return if (clicked) {
+            ActionResult.Success("Clicked matching UI element")
         } else {
-            ActionResult.Failure("Could not find clickable element matching '$text'")
+            ActionResult.Failure("Could not find a clickable element matching the supplied UI selector")
         }
     }
 
-    fun typeText(text: String): ActionResult {
+    suspend fun typeText(text: String): ActionResult {
+        accessibilityPolicyFailure()?.let { return it }
         val service = CopilotAccessibilityService.instance
-            ?: return ActionResult.Failure("Accessibility Service not connected")
+            ?: return ActionResult.Failure("Accessibility Service not connected — enable it in Android Settings")
         if (privacyShieldActive(service)) {
             return ActionResult.Failure("Privacy Shield is active — text input is blocked")
         }
-        return if (service.typeText(text)) {
+        val typed = retryAccessibilityAction {
+            AdvancedProtectionPolicy.automationUnavailableMessage(context) == null && service.typeText(text)
+        }
+        accessibilityPolicyFailure()?.let { return it }
+        return if (typed) {
             ActionResult.Success("Typed text into focused field")
         } else {
             ActionResult.Failure("No focused text input field found")
@@ -307,9 +356,13 @@ class SystemSettingsTools @Inject constructor(
         return SensitiveAppGuard.isProtected(packageName)
     }
 
+    private fun accessibilityPolicyFailure(): ActionResult.Failure? =
+        AdvancedProtectionPolicy.automationUnavailableMessage(context)?.let(ActionResult::Failure)
+
     private fun globalAction(action: Int, successMsg: String): ActionResult {
+        accessibilityPolicyFailure()?.let { return it }
         val service = CopilotAccessibilityService.instance
-            ?: return ActionResult.Failure("Accessibility Service not connected")
+            ?: return ActionResult.Failure("Accessibility Service not connected — enable it in Android Settings")
         if (privacyShieldActive(service)) {
             return ActionResult.Failure("Privacy Shield is active — navigation is blocked")
         }
@@ -320,8 +373,9 @@ class SystemSettingsTools @Inject constructor(
     }
 
     private fun scrollCurrentFocus(direction: Int): ActionResult {
+        accessibilityPolicyFailure()?.let { return it }
         val service = CopilotAccessibilityService.instance
-            ?: return ActionResult.Failure("Accessibility Service not connected")
+            ?: return ActionResult.Failure("Accessibility Service not connected — enable it in Android Settings")
         if (privacyShieldActive(service)) {
             return ActionResult.Failure("Privacy Shield is active — scrolling is blocked")
         }
@@ -394,14 +448,17 @@ class SystemSettingsTools @Inject constructor(
         val TOOL_RISKS = mapOf(
             "setWifi" to RiskTier.CONFIRM,
             "setBluetooth" to RiskTier.CONFIRM,
-            "setBrightness" to RiskTier.SAFE,
+            "setBrightness" to RiskTier.CONFIRM,
             "setDoNotDisturb" to RiskTier.IRREVERSIBLE,
             "setAirplaneMode" to RiskTier.IRREVERSIBLE,
-            "setRingerMode" to RiskTier.SAFE,
-            "setVolume" to RiskTier.SAFE,
-            "launchApp" to RiskTier.SAFE,
+            "setRingerMode" to RiskTier.CONFIRM,
+            "setVolume" to RiskTier.CONFIRM,
+            "launchApp" to RiskTier.CONFIRM,
             "findApp" to RiskTier.SAFE,
+            "startCopilotService" to RiskTier.CONFIRM,
+            "stopCopilotService" to RiskTier.CONFIRM,
             "clickText" to RiskTier.CONFIRM,
+            "clickElement" to RiskTier.CONFIRM,
             "typeText" to RiskTier.CONFIRM,
             "pressBack" to RiskTier.SAFE,
             "pressHome" to RiskTier.SAFE,

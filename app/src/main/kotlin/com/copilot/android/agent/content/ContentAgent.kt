@@ -1,11 +1,14 @@
 package com.copilot.android.agent.content
 
 import android.graphics.Bitmap
+import android.content.Context
 import com.copilot.android.core.context.DeviceContextProvider
 import com.copilot.android.core.inference.InferenceEngine
 import com.copilot.android.core.inference.InferenceResult
+import com.copilot.android.core.security.AdvancedProtectionPolicy
 import com.copilot.android.core.security.SensitiveAppGuard
 import com.copilot.android.service.CopilotAccessibilityService
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -26,6 +29,7 @@ import kotlin.coroutines.resume
  */
 @Singleton
 class ContentAgent @Inject constructor(
+    @ApplicationContext private val context: Context,
     private val inferenceEngine: InferenceEngine,
     private val contextProvider: DeviceContextProvider,
 ) {
@@ -68,6 +72,7 @@ class ContentAgent @Inject constructor(
     // -----------------------------------------------------------------------
 
     suspend fun describeScreen(): String {
+        AdvancedProtectionPolicy.automationUnavailableMessage(context)?.let { return it }
         val snapshot = contextProvider.snapshot.value
         val foregroundPackage = snapshot.foregroundApp?.packageName
         if (snapshot.privacyShield?.active == true || SensitiveAppGuard.isProtected(foregroundPackage)) {

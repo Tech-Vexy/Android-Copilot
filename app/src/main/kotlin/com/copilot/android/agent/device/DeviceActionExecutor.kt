@@ -78,6 +78,8 @@ class DeviceActionExecutor @Inject constructor(
             ?.takeIf { it.isNotBlank() }
             ?.let { systemSettingsTools.launchApp(it) }
             ?: ActionResult.Failure("Missing required arg: packageName")
+        "startCopilotService" -> systemSettingsTools.setCopilotServiceRunning(true)
+        "stopCopilotService" -> systemSettingsTools.setCopilotServiceRunning(false)
         "findApp" -> {
             val query = args["query"] ?: return ActionResult.Failure("Missing required arg: query")
             val apps = systemSettingsTools.findAppByName(query)
@@ -88,6 +90,11 @@ class DeviceActionExecutor @Inject constructor(
             val text = args["text"] ?: return ActionResult.Failure("Missing required arg: text")
             systemSettingsTools.clickText(text)
         }
+        "clickElement" -> systemSettingsTools.clickElement(
+            text = args["text"],
+            contentDescription = args["contentDescription"],
+            viewId = args["viewId"],
+        )
         "typeText" -> {
             val text = args["text"] ?: return ActionResult.Failure("Missing required arg: text")
             systemSettingsTools.typeText(text)
