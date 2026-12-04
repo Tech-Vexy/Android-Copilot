@@ -8,6 +8,7 @@ import android.net.Uri
 import android.provider.ContactsContract
 import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
+import com.copilot.android.core.ChoiceOption
 import com.copilot.android.core.Contact
 import com.copilot.android.core.PhoneEntry
 import com.copilot.android.core.RiskTier
@@ -197,4 +198,23 @@ data class SimInfo(
 sealed interface ActionResult {
     data class Success(val message: String) : ActionResult
     data class Failure(val message: String, val cause: Exception? = null) : ActionResult
+}
+
+/**
+ * Result of pre-execution argument inspection
+ * ([DeviceActionExecutor.disambiguate]).
+ */
+sealed interface Disambiguation {
+    /** Args are ready to execute (possibly with resolved values filled in). */
+    data class Ready(val args: Map<String, String>) : Disambiguation
+
+    /** The user must pick one of [options]; [resolve] maps a chosen option id to final args. */
+    data class ChoiceNeeded(
+        val question: String,
+        val options: List<ChoiceOption>,
+        val resolve: (optionId: String) -> Map<String, String>?,
+    ) : Disambiguation
+
+    /** The referenced entity (contact, app, …) does not exist. */
+    data class Invalid(val message: String) : Disambiguation
 }

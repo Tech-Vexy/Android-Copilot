@@ -2,9 +2,11 @@ package com.copilot.android.agent.workflow
 
 import com.copilot.android.agent.device.ActionResult
 import com.copilot.android.agent.device.DeviceActionExecutor
+import com.copilot.android.core.RiskTier
 import com.copilot.android.data.db.WorkflowDao
 import com.copilot.android.data.db.WorkflowEntity
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import timber.log.Timber
@@ -223,10 +225,36 @@ class WorkflowAgent @Inject constructor(
             is ActionResult.Success -> StepResult.Success(step.description)
             is ActionResult.Failure -> StepResult.Failure(
                 message = "Step ${step.description} failed: ${result.message}",
-                fatal = false
+                // Failures of irreversible steps abort the workflow — continuing
+                // past e.g. a failed SMS send could produce surprising side effects.
+                fatal = actionExecutor.riskFor(step.toolName) == RiskTier.IRREVERSIBLE,
             )
         }
     }
+
+    // -----------------------------------------------------------------------
+    // Trigger matching
+    // -----------------------------------------------------------------------
+
+    /**
+     * Returns the best-matching saved workflow for a user utterance, or null.
+     * A workflow matches when its trigger phrase appears as a whole-word
+     * phrase inside the (normalized) user text; the longest trigger wins.
+     */
+    suspend fun matchTrigger(userText: String): WorkflowEntity? {
+        val normalized = normalizeTriggerText(userText)
+        if (normalized.length < 3) return null
+        val padded = " $normalized "
+        return workflowDao.getAllWorkflows().first()
+            .filter { entity ->
+                val trigger = normalizeTriggerText(entity.triggerPhrase)
+                trigger.length >= 3 && " $trigger " in padded
+            }
+            .maxByOrNull { normalizeTriggerText(it.triggerPhrase).length }
+    }
+
+    private fun normalizeTriggerText(text: String): String =
+        text.trim().lowercase().replace(Regex("\\s+"), " ")
 
     // -----------------------------------------------------------------------
     // Queries

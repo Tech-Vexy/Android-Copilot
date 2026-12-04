@@ -1,6 +1,8 @@
 package com.copilot.android.agent.device
 
 import com.copilot.android.agent.content.ContentAgent
+import com.copilot.android.core.ChoiceOption
+import com.copilot.android.core.Contact
 import com.copilot.android.core.RiskTier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -25,19 +27,22 @@ class DeviceActionExecutor @Inject constructor(
     private val mediaNotificationTools: MediaNotificationTools,
     private val contentAgent: ContentAgent?,
     private val deviceInfoTools: DeviceInfoTools? = null,
+    private val toolTelemetry: ToolTelemetry? = null,
 ) {
     constructor(
         systemSettingsTools: SystemSettingsTools,
         contactsTools: ContactsCallsSmsTools,
         mediaNotificationTools: MediaNotificationTools,
     ) : this(systemSettingsTools, contactsTools, mediaNotificationTools, null)
+
     /**
      * Executes [toolName] with stringly-typed [args].
      * Returns [ActionResult.Failure] for unknown tools or missing required args.
      */
     suspend fun execute(toolName: String, args: Map<String, String>): ActionResult {
         val canonical = ALIASES[toolName] ?: toolName
-        return withContext(Dispatchers.IO) {
+        val start = System.currentTimeMillis()
+        val result = withContext(Dispatchers.IO) {
             try {
                 dispatch(canonical, args)
             } catch (e: Exception) {
@@ -45,6 +50,12 @@ class DeviceActionExecutor @Inject constructor(
                 ActionResult.Failure("Tool '$canonical' failed: ${e.message}", e)
             }
         }
+        toolTelemetry?.record(
+            canonical,
+            success = result is ActionResult.Success,
+            durationMs = System.currentTimeMillis() - start,
+        )
+        return result
     }
 
     /** Risk tier for a tool name (aliases resolved). Unknown tools default to IRREVERSIBLE. */
@@ -56,6 +67,125 @@ class DeviceActionExecutor @Inject constructor(
     fun isKnownTool(toolName: String): Boolean {
         val canonical = ALIASES[toolName] ?: toolName
         return canonical in TOOL_RISKS
+    }
+
+    // -----------------------------------------------------------------------
+    // Disambiguation
+    // -----------------------------------------------------------------------
+
+    /**
+     * Inspects tool args for ambiguity that requires a user choice before the
+     * action can run safely: contact names matching multiple people, missing
+     * SIM selection on multi-SIM devices, and app names matching multiple
+     * installed apps.
+     *
+     * Returns [Disambiguation.Ready] with possibly-updated args when the call
+     * can proceed, [Disambiguation.ChoiceNeeded] when the user must pick, or
+     * [Disambiguation.Invalid] when the referenced entity does not exist.
+     */
+    suspend fun disambiguate(toolName: String, args: Map<String, String>): Disambiguation {
+        val canonical = ALIASES[toolName] ?: toolName
+        return withContext(Dispatchers.IO) {
+            when (canonical) {
+                "makeCall", "sendSms" -> disambiguateCallOrSms(canonical, args)
+                "launchApp" -> disambiguateLaunchApp(args)
+                else -> Disambiguation.Ready(args)
+            }
+        }
+    }
+
+    private fun disambiguateCallOrSms(tool: String, args: Map<String, String>): Disambiguation {
+        val rawTarget = args["phoneNumber"]?.takeIf { it.isNotBlank() }
+            ?: return Disambiguation.Invalid("Missing phone number or contact name")
+
+        var resolved = args
+        if (!rawTarget.looksLikePhoneNumber()) {
+            val contacts = contactsTools.searchContacts(rawTarget)
+            when {
+                contacts.isEmpty() ->
+                    return Disambiguation.Invalid("No contacts found matching '$rawTarget'")
+                contacts.size > 1 -> {
+                    val options = contacts.mapNotNull { contact ->
+                        val number = contact.primaryNumber ?: return@mapNotNull null
+                        ChoiceOption(
+                            id = "contact|${contact.id}|$number",
+                            label = contact.displayName,
+                            detail = number,
+                        )
+                    }
+                    if (options.isEmpty()) {
+                        return Disambiguation.Invalid("Matched contacts have no phone numbers")
+                    }
+                    return Disambiguation.ChoiceNeeded(
+                        question = "Which '$rawTarget' did you mean?",
+                        options = options,
+                    ) { optionId ->
+                        val parts = optionId.split("|")
+                        if (parts.size == 3 && parts[0] == "contact") {
+                            resolved + ("phoneNumber" to parts[2])
+                        } else null
+                    }
+                }
+                else -> {
+                    val number = contacts.first().primaryNumber
+                        ?: return Disambiguation.Invalid("Contact '${contacts.first().displayName}' has no phone number")
+                    resolved = resolved + ("phoneNumber" to number)
+                }
+            }
+        }
+
+        // Multi-SIM devices need an explicit subscription choice.
+        if (resolved["subscriptionId"].isNullOrBlank()) {
+            val sims = contactsTools.getAvailableSims()
+            if (sims.size > 1) {
+                return Disambiguation.ChoiceNeeded(
+                    question = "Which SIM should I use for ${if (tool == "makeCall") "the call" else "the SMS"}?",
+                    options = sims.map { sim ->
+                        ChoiceOption(
+                            id = "sim|${sim.subscriptionId}",
+                            label = sim.displayName,
+                            detail = sim.carrierName.ifBlank { "SIM ${sim.slotIndex + 1}" },
+                        )
+                    },
+                ) { optionId ->
+                    val parts = optionId.split("|")
+                    if (parts.size == 2 && parts[0] == "sim") {
+                        resolved + ("subscriptionId" to parts[1])
+                    } else null
+                }
+            }
+        }
+
+        return Disambiguation.Ready(resolved)
+    }
+
+    private fun disambiguateLaunchApp(args: Map<String, String>): Disambiguation {
+        val query = (args["packageName"] ?: args["appName"])?.takeIf { it.isNotBlank() }
+            ?: return Disambiguation.Ready(args)
+
+        // An installed package name needs no resolution.
+        if (systemSettingsTools.isInstalledPackage(query)) {
+            return Disambiguation.Ready(args)
+        }
+
+        val matches = systemSettingsTools.findAppByName(query)
+        return when {
+            matches.isEmpty() -> Disambiguation.Ready(args) // launchApp reports the failure
+            matches.size == 1 -> Disambiguation.Ready(args + ("packageName" to matches.first().packageName))
+            else -> Disambiguation.ChoiceNeeded(
+                question = "Which app did you mean?",
+                options = matches.map { app ->
+                    ChoiceOption(
+                        id = "app|${app.packageName}",
+                        label = app.label,
+                        detail = app.packageName,
+                    )
+                },
+            ) { optionId ->
+                val pkg = optionId.removePrefix("app|")
+                if (pkg != optionId) args + ("packageName" to pkg) else null
+            }
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -222,6 +352,9 @@ class DeviceActionExecutor @Inject constructor(
     private fun deviceInfo(block: (DeviceInfoTools) -> ActionResult): ActionResult =
         deviceInfoTools?.let(block)
             ?: ActionResult.Failure("Device info tools are not available")
+
+    private fun String.looksLikePhoneNumber(): Boolean =
+        isNotEmpty() && none { it.isLetter() } && any { it.isDigit() }
 
     // -----------------------------------------------------------------------
     // Arg helpers

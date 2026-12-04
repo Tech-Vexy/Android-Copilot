@@ -10,6 +10,7 @@ import com.google.firebase.ai.InferenceMode
 import com.google.firebase.ai.OnDeviceConfig
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.FunctionCallPart
 import com.google.firebase.ai.type.GenerativeBackend
 import com.google.firebase.ai.type.ImagePart
 import com.google.firebase.ai.type.TextPart
@@ -17,6 +18,9 @@ import com.google.firebase.ai.type.Tool
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -42,10 +46,14 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
         Firebase.ai(backend = GenerativeBackend.agentPlatform())
     }
 
+    /** Structured device-action tools exposed to the chat and computer-use models. */
+    private val agentTool = Tool.functionDeclarations(AgentToolDeclarations.declarations)
+
     private val chatModel by lazy {
         firebaseAI.generativeModel(
             modelName = CHAT_MODEL_NAME,
             onDeviceConfig = OnDeviceConfig(InferenceMode.PREFER_ON_DEVICE),
+            tools = listOf(agentTool),
         )
     }
 
@@ -57,7 +65,10 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
     }
 
     private val computerUseModel by lazy {
-        firebaseAI.generativeModel(modelName = COMPUTER_USE_MODEL_NAME)
+        firebaseAI.generativeModel(
+            modelName = COMPUTER_USE_MODEL_NAME,
+            tools = listOf(agentTool),
+        )
     }
 
     /**
@@ -105,9 +116,11 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
         try {
             var accumulated = ""
             var source = InferenceSource.CLOUD
+            val functionCalls = mutableListOf<FunctionCallPart>()
             val finished = withTimeoutOrNull(STREAM_TIMEOUT_MS) {
                 model.generateContentStream(userContent("$systemPrompt\n\n$userPrompt")).collect { chunk ->
                     source = chunk.inferenceSource.toAppSource()
+                    functionCalls += chunk.functionCalls
                     val token = chunk.text ?: return@collect
                     accumulated += token
                     emit(InferenceResult.Partial(token))
@@ -118,7 +131,11 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
                 Timber.w("Inference stream timed out after %d ms", STREAM_TIMEOUT_MS)
                 emit(InferenceResult.Failure("Response timed out — the model took too long to reply."))
             } else {
-                emit(InferenceResult.Complete(accumulated, source))
+                val toolCalls = functionCalls.mapNotNull { it.toModelToolCall() }
+                if (toolCalls.isNotEmpty()) {
+                    Timber.d("Model requested %d tool call(s): %s", toolCalls.size, toolCalls.map { it.name })
+                }
+                emit(InferenceResult.Complete(accumulated, source, toolCalls))
             }
         } catch (e: Exception) {
             Timber.e(e, "Streaming inference failed")
@@ -175,6 +192,18 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
 
     private fun userContent(text: String): Content =
         Content("user", listOf(TextPart(text)))
+
+    private fun FunctionCallPart.toModelToolCall(): ModelToolCall? {
+        if (name.isBlank()) return null
+        val args = args.mapNotNull { (key, value) ->
+            when {
+                value is JsonNull -> null
+                value is JsonPrimitive -> key to value.content
+                else -> key to value.toString()
+            }
+        }.toMap()
+        return ModelToolCall(name = name, args = args)
+    }
 
     private companion object {
         const val CHAT_MODEL_NAME = "gemini-4-neon"

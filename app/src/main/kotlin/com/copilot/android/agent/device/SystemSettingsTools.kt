@@ -272,6 +272,10 @@ class SystemSettingsTools @Inject constructor(
         }
     }
 
+    /** True when [packageName] is an installed app with a launchable activity. */
+    fun isInstalledPackage(packageName: String): Boolean =
+        context.packageManager.getLaunchIntentForPackage(packageName) != null
+
     /** Fuzzy app search by label — returns matching package names. */
     fun findAppByName(query: String): List<AppInfo> {
         val pm = context.packageManager

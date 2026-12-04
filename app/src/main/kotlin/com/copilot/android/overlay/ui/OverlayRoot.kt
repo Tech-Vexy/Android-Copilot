@@ -42,6 +42,7 @@ import com.copilot.android.R
 import com.copilot.android.core.ChatMessage
 import com.copilot.android.core.InferenceSource
 import com.copilot.android.core.PendingAction
+import com.copilot.android.core.PendingChoice
 import com.copilot.android.core.RiskTier
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -62,6 +63,8 @@ fun OverlayRoot(
     val isExpanded by viewModel.isExpanded.collectAsState()
     val messages by viewModel.messages.collectAsState()
     val pendingActions by viewModel.pendingActions.collectAsState()
+    val pendingChoices by viewModel.pendingChoices.collectAsState()
+    val planProgress by viewModel.planProgress.collectAsState()
     val isListening by viewModel.isListening.collectAsState()
     val isSending by viewModel.isSending.collectAsState()
     val errorMessage by viewModel.errorMessage.collectAsState()
@@ -83,6 +86,8 @@ fun OverlayRoot(
             ExpandedPanel(
                 messages = messages,
                 pendingActions = pendingActions,
+                pendingChoices = pendingChoices,
+                planProgress = planProgress,
                 isListening = isListening,
                 isSending = isSending,
                 errorMessage = errorMessage,
@@ -93,6 +98,8 @@ fun OverlayRoot(
                 onMicToggle = viewModel::toggleMic,
                 onConfirmAction = viewModel::confirmAction,
                 onRejectAction = viewModel::rejectAction,
+                onSelectChoice = viewModel::selectChoice,
+                onDismissChoice = viewModel::dismissChoice,
                 onNewSession = viewModel::startNewSession,
                 onSpeak = viewModel::speakMessage,
                 onDismissError = viewModel::dismissError,
@@ -165,6 +172,8 @@ private fun CollapsedFab(
 private fun ExpandedPanel(
     messages: List<ChatMessage>,
     pendingActions: List<PendingAction>,
+    pendingChoices: List<PendingChoice>,
+    planProgress: OverlayViewModel.PlanProgress?,
     isListening: Boolean,
     isSending: Boolean,
     errorMessage: String?,
@@ -175,6 +184,8 @@ private fun ExpandedPanel(
     onMicToggle: () -> Unit,
     onConfirmAction: (String) -> Unit,
     onRejectAction: (String) -> Unit,
+    onSelectChoice: (String, String) -> Unit,
+    onDismissChoice: (String) -> Unit,
     onNewSession: () -> Unit,
     onSpeak: (String) -> Unit,
     onDismissError: () -> Unit,
@@ -197,6 +208,7 @@ private fun ExpandedPanel(
         isListening,
         isSending,
         pendingActions.isEmpty(),
+        pendingChoices.isEmpty(),
         inputText.isEmpty(),
         idleTimeoutSec,
     ) {
@@ -204,6 +216,7 @@ private fun ExpandedPanel(
             !isListening &&
             !isSending &&
             pendingActions.isEmpty() &&
+            pendingChoices.isEmpty() &&
             inputText.isEmpty()
         ) {
             delay(idleTimeoutSec * 1000L)
@@ -290,6 +303,42 @@ private fun ExpandedPanel(
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
 
+            // Model-reported plan progress ("step x/y — goal")
+            if (planProgress != null && planProgress.totalSteps > 0) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = planProgress.goal,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "step ${planProgress.currentStep}/${planProgress.totalSteps}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    Spacer(Modifier.height(2.dp))
+                    LinearProgressIndicator(
+                        progress = {
+                            (planProgress.currentStep.toFloat() / planProgress.totalSteps)
+                                .coerceIn(0f, 1f)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
             // Error banner
             if (errorMessage != null) {
                 Surface(
@@ -352,6 +401,31 @@ private fun ExpandedPanel(
                 }
                 if (isListening) {
                     item { ListeningIndicator() }
+                }
+            }
+
+            // Disambiguation choice cards (contacts / SIMs / apps)
+            if (pendingChoices.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    pendingChoices.forEach { choice ->
+                        PendingChoiceCard(
+                            choice = choice,
+                            enabled = !isSending,
+                            onSelect = { optionId ->
+                                interactionTick++
+                                onSelectChoice(choice.id, optionId)
+                            },
+                            onDismiss = {
+                                interactionTick++
+                                onDismissChoice(choice.id)
+                            },
+                        )
+                    }
                 }
             }
 
@@ -559,6 +633,62 @@ private fun PendingActionCard(
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 ) {
                     Text("Confirm")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PendingChoiceCard(
+    choice: PendingChoice,
+    enabled: Boolean,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = choice.question,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onDismiss, enabled = enabled) {
+                    Text("Dismiss", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            choice.options.forEach { option ->
+                OutlinedButton(
+                    onClick = { onSelect(option.id) },
+                    enabled = enabled,
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.Start,
+                    ) {
+                        Text(option.label, style = MaterialTheme.typography.bodySmall)
+                        if (option.detail.isNotBlank()) {
+                            Text(
+                                option.detail,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                            )
+                        }
+                    }
                 }
             }
         }

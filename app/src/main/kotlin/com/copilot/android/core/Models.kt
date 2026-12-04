@@ -46,6 +46,12 @@ sealed interface AgentEvent {
     ) : AgentEvent
     data class ToolCall(val toolName: String, val args: Map<String, String>) : AgentEvent
     data class NeedsChoice(val question: String, val options: List<ChoiceOption>) : AgentEvent
+    /** Model-reported plan progress, e.g. "step 2 of 5". */
+    data class ProgressUpdate(
+        val goal: String,
+        val currentStep: Int,
+        val totalSteps: Int,
+    ) : AgentEvent
     data class NeedsConfirmation(
         val actionId: String,
         val title: String,
@@ -56,6 +62,13 @@ sealed interface AgentEvent {
 }
 
 data class ChoiceOption(val id: String, val label: String, val detail: String = "")
+
+/** A disambiguation prompt parked by the agent — rendered as tappable options. */
+data class PendingChoice(
+    val id: String,
+    val question: String,
+    val options: List<ChoiceOption>,
+)
 
 /** Risk tier used by the confirmation gate. */
 enum class RiskTier { SAFE, CONFIRM, IRREVERSIBLE }

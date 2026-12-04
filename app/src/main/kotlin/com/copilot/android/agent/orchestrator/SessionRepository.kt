@@ -15,14 +15,13 @@ import javax.inject.Singleton
 /**
  * Persists conversation session history to a local JSON file.
  *
- * In a full ADK 1.0 integration this would use the Room-backed
- * [SessionService] provided by the ADK Android artifact. The file-based
- * approach here is a lightweight alternative that keeps ADK as the
- * agent orchestration layer while keeping session storage simple and
- * easy to test without the full ADK runtime.
+ * Despite the legacy name this is intentionally file-backed, not Room-backed:
+ * sessions are append-mostly blobs that are cheap to rewrite wholesale and do
+ * not need relational queries. Renamed from `RoomSessionRepository` to stop
+ * implying a Room dependency that does not exist.
  */
 @Singleton
-class RoomSessionRepository @Inject constructor(
+class SessionRepository @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
     private val sessionsDir = File(context.filesDir, "sessions").also { it.mkdirs() }
