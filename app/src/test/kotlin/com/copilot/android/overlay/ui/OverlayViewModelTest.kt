@@ -136,6 +136,29 @@ class OverlayViewModelTest {
     }
 
     @Test
+    fun `voice button starts listening without expanding overlay`() = runTest {
+        viewModel.toggleMic()
+
+        verify { voiceInputManager.startListening() }
+        assertFalse(viewModel.isExpanded.value)
+
+        listeningFlow.value = true
+
+        assertTrue(viewModel.isListening.value)
+        assertFalse(viewModel.isExpanded.value)
+    }
+
+    @Test
+    fun `voice button stops listening without collapsing or expanding overlay`() = runTest {
+        listeningFlow.value = true
+
+        viewModel.toggleMic()
+
+        verify { voiceInputManager.stopListening() }
+        assertFalse(viewModel.isExpanded.value)
+    }
+
+    @Test
     fun `startNewSession stops TTS, clears error, and delegates to AgentRunner`() = runTest {
         every { agentRunner.sendMessage("fail") } returns flow {
             emit(AgentEvent.Error("boom"))

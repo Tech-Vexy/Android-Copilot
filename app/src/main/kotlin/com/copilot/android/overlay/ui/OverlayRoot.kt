@@ -105,7 +105,7 @@ fun OverlayRoot(
                 isListening = isListening,
                 pendingCount = pendingActions.size,
                 onDrag = onDrag,
-                onTap = viewModel::expand,
+                onTap = viewModel::toggleMic,
             )
         }
     }
@@ -128,7 +128,9 @@ private fun CollapsedFab(
         onClick = onTap,
         modifier = Modifier
             .size(56.dp)
-            .semantics { contentDescription = "Open Copilot" }
+            .semantics {
+                contentDescription = if (isListening) "Stop voice chat" else "Start voice chat"
+            }
             .pointerInput(Unit) {
                 detectDragGestures { _, dragAmount ->
                     onDrag(dragAmount.x, dragAmount.y)

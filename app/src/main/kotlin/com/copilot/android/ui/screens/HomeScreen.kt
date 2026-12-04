@@ -1,8 +1,12 @@
 package com.copilot.android.ui.screens
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -23,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -30,6 +35,7 @@ import com.copilot.android.R
 import com.copilot.android.service.CopilotAccessibilityService
 import com.copilot.android.service.CopilotNotificationListenerService
 import com.copilot.android.service.CopilotService
+import com.copilot.android.voice.VoiceInputManager
 import com.copilot.android.ui.theme.glassBackground
 import com.copilot.android.ui.theme.glassBorderColor
 import com.copilot.android.ui.theme.glassCardColors
@@ -40,6 +46,7 @@ fun HomeScreen(
     onNavigateSettings: () -> Unit,
     onNavigateWorkflowsMemory: () -> Unit,
     onNavigateDebug: () -> Unit,
+    voiceInputManager: VoiceInputManager,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -50,6 +57,21 @@ fun HomeScreen(
     }
     var hasOverlayPermission by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var isServiceRunning by remember { mutableStateOf(CopilotService.isRunning(context)) }
+    val isListening by voiceInputManager.isListening.collectAsState()
+
+    fun startVoiceAssistant() {
+        if (!isServiceRunning) {
+            CopilotService.start(context)
+            isServiceRunning = true
+        }
+        voiceInputManager.startListening()
+    }
+
+    val microphonePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) startVoiceAssistant()
+    }
 
     fun refreshStatus() {
         isAccessibilityActive = CopilotAccessibilityService.isConnected
@@ -159,9 +181,9 @@ fun HomeScreen(
 
                         Text(
                             text = if (isServiceRunning) {
-                                "Tap the floating bubble to chat, or say ‘Hey Copilot’."
+                                "Tap the floating crystal and speak. Copilot listens without opening a chat window."
                             } else {
-                                "Keep Copilot close by with a floating assistant available across your apps."
+                                "Start a voice chat and keep Copilot available across your apps."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -169,12 +191,18 @@ fun HomeScreen(
 
                         Button(
                             onClick = {
-                                if (isServiceRunning) {
-                                    CopilotService.stop(context)
-                                    isServiceRunning = false
-                                } else if (hasOverlayPermission) {
-                                    CopilotService.start(context)
-                                    isServiceRunning = true
+                                if (isListening) {
+                                    voiceInputManager.stopListening()
+                                } else if (isServiceRunning || hasOverlayPermission) {
+                                    if (ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.RECORD_AUDIO,
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                    ) {
+                                        startVoiceAssistant()
+                                    } else {
+                                        microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
                                 } else {
                                     val intent = Intent(
                                         Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -189,17 +217,31 @@ fun HomeScreen(
                             shape = RoundedCornerShape(16.dp),
                         ) {
                             Icon(
-                                imageVector = if (isServiceRunning) Icons.Outlined.PauseCircle else Icons.Outlined.PlayCircle,
+                                imageVector = if (isListening) Icons.Outlined.PauseCircle else Icons.Outlined.PlayCircle,
                                 contentDescription = null,
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 when {
-                                    isServiceRunning -> "Pause assistant"
+                                    isListening -> "Stop voice chat"
+                                    isServiceRunning -> "Start voice chat"
                                     hasOverlayPermission -> "Start assistant"
                                     else -> "Set up overlay access"
                                 }
                             )
+                        }
+
+                        if (isServiceRunning) {
+                            TextButton(
+                                onClick = {
+                                    voiceInputManager.stopListening()
+                                    CopilotService.stop(context)
+                                    isServiceRunning = false
+                                },
+                                modifier = Modifier.align(Alignment.CenterHorizontally),
+                            ) {
+                                Text("Pause assistant")
+                            }
                         }
                     }
                 }

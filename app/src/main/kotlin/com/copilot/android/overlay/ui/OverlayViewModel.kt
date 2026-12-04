@@ -86,7 +86,6 @@ class OverlayViewModel(
         viewModelScope.launch {
             voiceInputManager.isListening.collect { listening ->
                 _isListening.value = listening
-                if (listening) expand()
             }
         }
     }
@@ -182,7 +181,6 @@ class OverlayViewModel(
         if (_isListening.value) {
             voiceInputManager.stopListening()
         } else {
-            expand()
             voiceInputManager.startListening()
         }
     }
