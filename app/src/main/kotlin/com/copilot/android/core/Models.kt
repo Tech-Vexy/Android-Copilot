@@ -68,6 +68,7 @@ data class PendingChoice(
     val id: String,
     val question: String,
     val options: List<ChoiceOption>,
+    val createdAt: Long = System.currentTimeMillis(),
 )
 
 /** Risk tier used by the confirmation gate. */

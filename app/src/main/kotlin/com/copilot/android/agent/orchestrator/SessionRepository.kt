@@ -38,9 +38,21 @@ class SessionRepository @Inject constructor(
                 })
             }
             File(sessionsDir, "$sessionId.json").writeText(json.toString())
+            pruneOldSessions()
         } catch (e: Exception) {
             Timber.e(e, "Failed to save session %s", sessionId)
         }
+    }
+
+    /** Keeps only the [MAX_SESSION_FILES] most recently modified session files. */
+    private fun pruneOldSessions() {
+        val files = sessionsDir.listFiles { f -> f.extension == "json" } ?: return
+        if (files.size <= MAX_SESSION_FILES) return
+        files.sortedByDescending { it.lastModified() }
+            .drop(MAX_SESSION_FILES)
+            .forEach { file ->
+                if (file.delete()) Timber.d("Pruned old session file %s", file.name)
+            }
     }
 
     suspend fun loadSession(sessionId: String): List<ChatMessage> = withContext(Dispatchers.IO) {
@@ -65,5 +77,9 @@ class SessionRepository @Inject constructor(
 
     suspend fun deleteSession(sessionId: String) = withContext(Dispatchers.IO) {
         File(sessionsDir, "$sessionId.json").delete()
+    }
+
+    private companion object {
+        const val MAX_SESSION_FILES = 30
     }
 }

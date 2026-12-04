@@ -61,8 +61,7 @@ fun HomeScreen(
 
     fun startVoiceAssistant() {
         if (!isServiceRunning) {
-            CopilotService.start(context)
-            isServiceRunning = true
+            if (CopilotService.start(context)) isServiceRunning = true
         }
         voiceInputManager.startListening()
     }

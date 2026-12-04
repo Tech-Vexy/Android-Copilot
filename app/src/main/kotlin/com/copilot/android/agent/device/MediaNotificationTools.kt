@@ -19,7 +19,7 @@ class MediaNotificationTools @Inject constructor(
     fun pause(): ActionResult = mediaTools.pause()
     fun skipNext(): ActionResult = mediaTools.skipNext()
     fun skipPrevious(): ActionResult = mediaTools.skipPrevious()
-    fun getPlayingInfo(): MediaInfo? = mediaTools.getPlayingInfo()
+    fun getPlayingInfo(): ActionResult = mediaTools.getPlayingInfo()
 
     // Notifications
     fun readNotifications(): List<NotificationSummary> = notificationTools.readNotifications()

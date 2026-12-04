@@ -260,8 +260,11 @@ class SystemSettingsTools @Inject constructor(
                         "Overlay permission is required to start Copilot's background service"
                     )
                 }
-                CopilotService.start(context)
-                ActionResult.Success("Copilot background service start requested")
+                if (CopilotService.start(context)) {
+                    ActionResult.Success("Copilot background service start requested")
+                } else {
+                    ActionResult.Failure("System refused to start Copilot's background service")
+                }
             } else {
                 CopilotService.stop(context)
                 ActionResult.Success("Copilot background service stop requested")

@@ -113,9 +113,17 @@ class CopilotService : Service() {
         const val ACTION_SHOW_OVERLAY = "com.copilot.android.SHOW_OVERLAY"
         const val ACTION_HIDE_OVERLAY = "com.copilot.android.HIDE_OVERLAY"
 
-        fun start(context: Context) {
-            val intent = Intent(context, CopilotService::class.java)
-            context.startForegroundService(intent)
+        /**
+         * Starts the foreground service. Returns false when the platform
+         * refuses the start (e.g. background FGS-start restrictions on
+         * Android 12+, or the service failing to reach foreground state).
+         */
+        fun start(context: Context): Boolean = try {
+            context.startForegroundService(Intent(context, CopilotService::class.java))
+            true
+        } catch (e: Exception) {
+            Timber.w(e, "Could not start CopilotService")
+            false
         }
 
         fun stop(context: Context) {

@@ -34,24 +34,35 @@ class MediaTools @Inject constructor(
         }
     }
 
+    private fun hasNotificationAccess(): Boolean =
+        CopilotNotificationListenerService.isPermissionGranted(context)
+
     fun play(): ActionResult = mediaTransport("play") { it.play() }
     fun pause(): ActionResult = mediaTransport("pause") { it.pause() }
     fun skipNext(): ActionResult = mediaTransport("skip next") { it.skipToNext() }
     fun skipPrevious(): ActionResult = mediaTransport("skip previous") { it.skipToPrevious() }
 
-    fun getPlayingInfo(): MediaInfo? {
-        val controller = getActiveController() ?: return null
-        val meta = controller.metadata ?: return null
-        return MediaInfo(
-            title = meta.getString(android.media.MediaMetadata.METADATA_KEY_TITLE) ?: "Unknown",
-            artist = meta.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST) ?: "",
-            album = meta.getString(android.media.MediaMetadata.METADATA_KEY_ALBUM) ?: "",
-            isPlaying = controller.playbackState?.state ==
-                android.media.session.PlaybackState.STATE_PLAYING,
+    fun getPlayingInfo(): ActionResult {
+        if (!hasNotificationAccess()) {
+            return ActionResult.Failure("Notification access is required to read media info")
+        }
+        val controller = getActiveController()
+            ?: return ActionResult.Success("No media currently playing")
+        val meta = controller.metadata
+            ?: return ActionResult.Success("No media currently playing")
+        val isPlaying = controller.playbackState?.state ==
+            android.media.session.PlaybackState.STATE_PLAYING
+        return ActionResult.Success(
+            "Now playing: ${meta.getString(android.media.MediaMetadata.METADATA_KEY_TITLE) ?: "Unknown"} — " +
+                "${meta.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST) ?: ""} " +
+                "(${if (isPlaying) "playing" else "paused"})"
         )
     }
 
     private fun mediaTransport(actionName: String, action: (MediaController.TransportControls) -> Unit): ActionResult {
+        if (!hasNotificationAccess()) {
+            return ActionResult.Failure("Notification access is required for media control")
+        }
         val controller = getActiveController()
             ?: return ActionResult.Failure("No active media session found — start playing music first")
         return try {
@@ -63,13 +74,6 @@ class MediaTools @Inject constructor(
         }
     }
 }
-
-data class MediaInfo(
-    val title: String,
-    val artist: String,
-    val album: String,
-    val isPlaying: Boolean,
-)
 
 /**
  * Notification management tools using [CopilotNotificationListenerService].

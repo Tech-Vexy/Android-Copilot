@@ -144,6 +144,19 @@ class AgentRunner @Inject constructor(
             expired.forEach { Timber.i("Pending action expired: %s", it.toolName) }
         }
 
+        // Expire stale disambiguation choices the same way.
+        val expiredChoices = pendingChoicesById.values.filter {
+            now - it.createdAt > PENDING_ACTION_TTL_MS
+        }
+        if (expiredChoices.isNotEmpty()) {
+            expiredChoices.forEach {
+                pendingChoicesById.remove(it.id)
+                pendingChoiceContexts.remove(it.id)
+            }
+            _pendingChoices.value = pendingChoicesById.values.toList()
+            expiredChoices.forEach { Timber.i("Pending choice expired: %s", it.question) }
+        }
+
         // --- Pending-confirmation shortcut ---------------------------------
         val pending = pendingActionsMap.values.toList()
         if (pending.size == 1) {

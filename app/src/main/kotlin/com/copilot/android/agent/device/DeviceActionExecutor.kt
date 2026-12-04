@@ -269,11 +269,7 @@ class DeviceActionExecutor @Inject constructor(
         "pause" -> mediaNotificationTools.pause()
         "skipNext" -> mediaNotificationTools.skipNext()
         "skipPrevious" -> mediaNotificationTools.skipPrevious()
-        "getPlayingInfo" -> {
-            val info = mediaNotificationTools.getPlayingInfo()
-            if (info == null) ActionResult.Success("No media currently playing")
-            else ActionResult.Success("Now playing: ${info.title} — ${info.artist} (${if (info.isPlaying) "playing" else "paused"})")
-        }
+        "getPlayingInfo" -> mediaNotificationTools.getPlayingInfo()
 
         // Notifications
         "readNotifications" -> {
