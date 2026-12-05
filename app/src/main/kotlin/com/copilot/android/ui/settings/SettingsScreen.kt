@@ -1,6 +1,5 @@
 package com.copilot.android.ui.settings
 
-import android.app.VoiceInteractionManager
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.clickable
@@ -424,7 +423,11 @@ private fun SwitchSettingRow(
 }
 
 private fun isCopilotAssistant(context: android.content.Context): Boolean {
-    val manager = context.getSystemService(VoiceInteractionManager::class.java) ?: return false
-    val active = manager.activeService ?: return false
-    return active.packageName == context.packageName
+    // The active assistant's VoiceInteractionService component is published in
+    // Settings.Secure as "voice_interaction_service" (flattened ComponentName).
+    val active = Settings.Secure.getString(
+        context.contentResolver,
+        "voice_interaction_service",
+    ) ?: return false
+    return active.startsWith(context.packageName)
 }
