@@ -150,8 +150,8 @@ class DeviceInfoTools @Inject constructor(
             if (lp.dnsServers.isNotEmpty()) {
                 report.append("DNS servers: ${lp.dnsServers.joinToString(", ")}\n")
             }
-            if (lp.interfaceNames.isNotEmpty()) {
-                report.append("Interfaces: ${lp.interfaceNames.joinToString(", ")}\n")
+            lp.linkAddresses.takeIf { it.isNotEmpty() }?.let { addrs ->
+                report.append("Addresses: ${addrs.joinToString(", ") { it.address.hostAddress ?: "?" }}\n")
             }
         }
 
