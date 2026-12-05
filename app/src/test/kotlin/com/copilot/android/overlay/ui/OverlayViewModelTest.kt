@@ -102,7 +102,10 @@ class OverlayViewModelTest {
         assertEquals("Hi there", viewModel.messages.value[1].text)
         assertEquals(InferenceSource.ON_DEVICE, viewModel.inferenceSource.value)
         assertFalse(viewModel.isSending.value)
-        verify { ttsManager.speakIfAuto("Hi there") }
+        verify { ttsManager.beginSpeechStream() }
+        verify { ttsManager.appendSpeechDelta("Hi ") }
+        verify { ttsManager.appendSpeechDelta("there") }
+        verify { ttsManager.endSpeechStream("Hi there") }
         verify { voiceInputManager.setAssistantActive(true) }
         verify { voiceInputManager.setAssistantActive(false) }
     }

@@ -68,6 +68,7 @@ class AgentRunner @Inject constructor(
     private val actionExecutor: DeviceActionExecutor,
     private val memoryAgent: MemoryAgent,
     private val workflowAgent: WorkflowAgent,
+    private val capabilityRegistry: com.copilot.android.agent.device.DeviceCapabilityRegistry? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -561,7 +562,7 @@ class AgentRunner @Inject constructor(
 
         return when (actionExecutor.riskFor(resolvedAction.toolName)) {
             RiskTier.SAFE -> {
-                val result = actionExecutor.execute(resolvedAction.toolName, resolvedAction.args)
+                val result = executeTool(resolvedAction.toolName, resolvedAction.args)
                 Timber.i("SAFE tool executed: %s → %s", resolvedAction.toolName, result)
                 if (result is ActionResult.Success) {
                     workflowAgent.recordStep(
@@ -852,12 +853,16 @@ class AgentRunner @Inject constructor(
 
     private data class ConfirmedResult(val success: Boolean, val message: String)
 
+    /** Routes tool execution through the capability registry's privilege gate when present. */
+    private suspend fun executeTool(toolName: String, args: Map<String, String>): ActionResult =
+        capabilityRegistry?.execute(toolName, args) ?: actionExecutor.execute(toolName, args)
+
     private suspend fun executeConfirmedAction(action: PendingAction): ConfirmedResult = when (action.toolName) {
         "runWorkflow" -> runWorkflowConfirmed(action.args["name"])
         "saveWorkflow" -> saveWorkflowConfirmed(action.args)
         "deleteWorkflow" -> deleteWorkflowConfirmed(action.args["name"])
         "stopWorkflowRecording" -> stopWorkflowRecordingConfirmed(action.args["triggerPhrase"])
-        else -> when (val result = actionExecutor.execute(action.toolName, action.args)) {
+        else -> when (val result = executeTool(action.toolName, action.args)) {
             is ActionResult.Success -> {
                 workflowAgent.recordStep(
                     action.toolName,
@@ -995,6 +1000,7 @@ class AgentRunner @Inject constructor(
             appendLine("=== WHAT I KNOW ABOUT YOU ===")
             if (memories.isNotBlank()) appendLine(memories) else appendLine("No prior preferences stored yet.")
             appendLine()
+            capabilityRegistry?.let { append(it.describeForPrompt()); appendLine() }
             append(context)
         }
     }
