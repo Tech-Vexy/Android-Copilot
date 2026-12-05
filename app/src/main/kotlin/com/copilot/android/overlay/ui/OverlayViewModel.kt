@@ -65,6 +65,10 @@ class OverlayViewModel(
     val isListening: StateFlow<Boolean> = _isListening.asStateFlow()
     val isSpeaking: StateFlow<Boolean> = ttsManager.isSpeaking
 
+    /** Word currently being spoken by Phonon (word-timestamp driven). */
+    private val _currentSpokenWord = MutableStateFlow<String?>(null)
+    val currentSpokenWord: StateFlow<String?> = _currentSpokenWord.asStateFlow()
+
     /**
      * Live partial transcription text to show in the input field while the user
      * is still speaking. Empty when not listening.
@@ -96,6 +100,18 @@ class OverlayViewModel(
         viewModelScope.launch {
             voiceInputManager.isListening.collect { listening ->
                 _isListening.value = listening
+            }
+        }
+
+        // Phonon word timestamps → karaoke-style current word for the overlay
+        viewModelScope.launch {
+            ttsManager.spokenWords.collect { timestamp ->
+                _currentSpokenWord.value = timestamp.word
+            }
+        }
+        viewModelScope.launch {
+            ttsManager.isSpeaking.collect { speaking ->
+                if (!speaking) _currentSpokenWord.value = null
             }
         }
     }

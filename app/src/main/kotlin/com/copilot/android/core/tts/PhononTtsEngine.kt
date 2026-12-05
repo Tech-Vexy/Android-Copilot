@@ -4,9 +4,11 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.content.Context
+import com.google.mediapipe.tasks.audio.texttospeech.SynthesisOptions
 import com.google.mediapipe.tasks.audio.texttospeech.TextToSpeech
 import com.google.mediapipe.tasks.audio.texttospeech.TextToSpeechOptions
 import com.google.mediapipe.tasks.audio.texttospeech.TtsStream
+import com.google.mediapipe.tasks.audio.texttospeech.WordTimestamp
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -16,6 +18,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -57,6 +62,24 @@ class PhononTtsEngine @Inject constructor(
     private var ttsStream: TtsStream? = null
     private var streamReaderJob: Job? = null
     private val streamMutex = Mutex()
+
+    /**
+     * Active voice for per-utterance [SynthesisOptions]. Set from the user's
+     * persona preference; [availableVoices] lists what the model supports.
+     */
+    @Volatile
+    var voiceId: String = DEFAULT_VOICE_ID
+
+    /**
+     * Word-level timestamps emitted by Phonon as audio chunks are produced.
+     * Consumers can drive talking-avatar animation or karaoke-style captions.
+     */
+    private val _spokenWords = MutableSharedFlow<WordTimestamp>(extraBufferCapacity = 128)
+    val spokenWords: SharedFlow<WordTimestamp> = _spokenWords.asSharedFlow()
+
+    /** Voices bundled in the loaded model (empty until [ensureReady] succeeds). */
+    fun availableVoices(): List<com.google.mediapipe.tasks.audio.texttospeech.VoiceInfo> =
+        tts?.listVoices() ?: emptyList()
 
     /** Whether the model bundle is already on disk (no network needed). */
     fun isModelDownloaded(): Boolean = modelFile.isFile && modelFile.length() > MIN_MODEL_BYTES
@@ -116,9 +139,10 @@ class PhononTtsEngine @Inject constructor(
                 }
             }
             try {
-                engine.synthesizeStream(text).collect { chunk ->
+                engine.synthesizeStream(text, SynthesisOptions(voiceId = voiceId)).collect { chunk ->
                     if (gen != generation) return@collect
                     writePcm(chunk.samples, chunk.sampleRateHz)
+                    chunk.wordTimestamps.forEach { _spokenWords.tryEmit(it) }
                 }
                 drainAndStop()
             } catch (e: Exception) {
@@ -142,7 +166,7 @@ class PhononTtsEngine @Inject constructor(
         stop()
         val gen = generation
         val stream = try {
-            engine.openStream()
+            engine.openStream(SynthesisOptions(voiceId = voiceId))
         } catch (e: Exception) {
             Timber.w(e, "Phonon openStream failed")
             return false
@@ -161,6 +185,7 @@ class PhononTtsEngine @Inject constructor(
                     val chunk = withContext(Dispatchers.IO) { stream.readNext() } ?: break
                     if (gen != generation) break
                     writePcm(chunk.samples, chunk.sampleRateHz)
+                    chunk.wordTimestamps.forEach { _spokenWords.tryEmit(it) }
                 }
                 drainAndStop()
             } catch (e: kotlinx.coroutines.CancellationException) {

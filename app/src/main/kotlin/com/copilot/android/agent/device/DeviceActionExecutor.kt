@@ -341,6 +341,10 @@ class DeviceActionExecutor @Inject constructor(
         "getCurrentLocation" ->
             deviceInfoTools?.getCurrentLocation()
                 ?: ActionResult.Failure("Device info tools are not available")
+        "diagnoseNetwork" ->
+            deviceInfoTools?.diagnoseNetwork()
+                ?: ActionResult.Failure("Device info tools are not available")
+        "getDevicePolicyStatus" -> deviceInfo(DeviceInfoTools::getDevicePolicyStatus)
 
         else -> ActionResult.Failure("Unknown tool: $tool")
     }

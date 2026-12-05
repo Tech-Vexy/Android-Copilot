@@ -89,6 +89,7 @@ class DeviceCapabilityRegistry @Inject constructor(
             description = "Battery, network, storage, clock, clipboard diagnostics",
             tools = setOf(
                 "getDeviceInfo", "getBatteryStatus", "getNetworkStatus",
+                "diagnoseNetwork", "getDevicePolicyStatus",
                 "getStorageStatus", "getCurrentDateTime", "getClipboardText",
                 "copyToClipboard",
             ),

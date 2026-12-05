@@ -58,7 +58,15 @@ class TtsManager @Inject constructor(
     private var streamGeneration = -1L
     private val streamBuffer = StringBuilder()
 
+    /** Word-level timestamps from the Phonon engine (empty on platform TTS). */
+    val spokenWords = phononTts.spokenWords
+
     init {
+        scope.launch {
+            preferences.ttsVoiceId.collect { id ->
+                if (id.isNotBlank()) phononTts.voiceId = id
+            }
+        }
         tts = TextToSpeech(context) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 val langResult = tts?.setLanguage(Locale.getDefault())

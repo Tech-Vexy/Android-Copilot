@@ -69,6 +69,7 @@ fun OverlayRoot(
     val inferenceSource by viewModel.inferenceSource.collectAsState()
     val idleTimeoutSec by viewModel.idleTimeoutSec.collectAsState(initial = 30)
     val partialTranscript by viewModel.partialTranscript.collectAsState()
+    val currentSpokenWord by viewModel.currentSpokenWord.collectAsState()
 
     // Latest agent reply — the only "message" the sheet displays.
     val lastAgentText = remember(messages) {
@@ -98,6 +99,7 @@ fun OverlayRoot(
             BottomSheet(
                 lastAgentText = lastAgentText,
                 partialTranscript = partialTranscript,
+                spokenWord = currentSpokenWord,
                 pendingActions = pendingActions,
                 pendingChoices = pendingChoices,
                 planProgress = planProgress,
@@ -206,6 +208,7 @@ private fun CollapsedPill(
 private fun BottomSheet(
     lastAgentText: String,
     partialTranscript: String,
+    spokenWord: String?,
     pendingActions: List<PendingAction>,
     pendingChoices: List<PendingChoice>,
     planProgress: OverlayViewModel.PlanProgress?,
@@ -340,18 +343,29 @@ private fun BottomSheet(
                         )
                     }
                     else -> {
-                        Text(
-                            text = lastAgentText.ifBlank { "Say “Hey Copilot” or tap the mic" },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (lastAgentText.isBlank()) {
-                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            // Karaoke caption driven by Phonon word timestamps.
+                            spokenWord?.let { word ->
+                                Text(
+                                    text = word,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Text(
+                                text = lastAgentText.ifBlank { "Say “Hey Copilot” or tap the mic" },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (lastAgentText.isBlank()) {
+                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         if (lastAgentText.isNotBlank()) {
                             IconButton(
                                 onClick = { onSpeak(lastAgentText) },

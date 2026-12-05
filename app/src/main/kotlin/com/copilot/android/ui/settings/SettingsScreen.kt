@@ -39,6 +39,8 @@ fun SettingsScreen(
     val wakeWordEnabled by viewModel.wakeWordEnabled.collectAsState(initial = false)
     val ttsEnabled by viewModel.ttsEnabled.collectAsState(initial = true)
     val ttsAuto by viewModel.ttsAuto.collectAsState(initial = true)
+    val ttsVoiceId by viewModel.ttsVoiceId.collectAsState(initial = "")
+    val phononVoices by viewModel.phononVoices.collectAsState()
     val overlayLocked by viewModel.overlayLocked.collectAsState(initial = false)
     val idleTimeoutSec by viewModel.overlayIdleTimeoutSec.collectAsState(initial = 30)
     val theme by viewModel.theme.collectAsState(initial = "system")
@@ -175,6 +177,50 @@ fun SettingsScreen(
                     onToggle = viewModel::setTtsAuto,
                     enabled = ttsEnabled,
                 )
+            }
+            item {
+                var expanded by remember { mutableStateOf(false) }
+                LaunchedEffect(ttsEnabled) {
+                    if (ttsEnabled) viewModel.refreshPhononVoices()
+                }
+                Box {
+                    ListItem(
+                        headlineContent = { Text("Assistant Voice") },
+                        supportingContent = {
+                            val selected = phononVoices.firstOrNull { it.voiceId == ttsVoiceId }
+                            Text(
+                                selected?.displayName?.ifBlank { null }
+                                    ?: selected?.voiceId
+                                    ?: "Default (${ttsVoiceId.ifBlank { "freya" }})",
+                            )
+                        },
+                        leadingContent = { Icon(Icons.Outlined.Mic, null) },
+                        modifier = Modifier.clickable(enabled = ttsEnabled) { expanded = true },
+                    )
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Default") },
+                            onClick = {
+                                viewModel.setTtsVoiceId("")
+                                expanded = false
+                            },
+                        )
+                        phononVoices.forEach { voice ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        voice.displayName.ifBlank { voice.voiceId } +
+                                            " (${voice.voiceId})",
+                                    )
+                                },
+                                onClick = {
+                                    viewModel.setTtsVoiceId(voice.voiceId)
+                                    expanded = false
+                                },
+                            )
+                        }
+                    }
+                }
             }
 
             // ---- Overlay ----
