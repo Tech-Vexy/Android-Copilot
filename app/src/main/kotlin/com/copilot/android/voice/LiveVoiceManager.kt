@@ -183,19 +183,21 @@ class LiveVoiceManager @Inject constructor(
                 speechConfig = SpeechConfig(voice = Voice(DEFAULT_VOICE))
                 inputAudioTranscription = AudioTranscriptionConfig()
                 outputAudioTranscription = AudioTranscriptionConfig()
-                contextWindowCompression = ContextWindowCompressionConfig()
+                // Compress well before the 128k-token session window fills —
+                // audio input alone burns ~25 tokens/sec.
+                contextWindowCompression = ContextWindowCompressionConfig(triggerTokens = 90_000)
             },
             tools = listOf(Tool.functionDeclarations(listOf(COPILOT_TASK_DECLARATION))),
             systemInstruction = content {
-                addText(buildSystemInstruction())
+                text(buildSystemInstruction())
             },
         )
     }
 
     private fun buildConversationConfig() = liveAudioConversationConfig {
-        setFunctionCallHandler(::handleFunctionCall)
-        setTranscriptHandler { input, output -> onTranscription(input, output) }
-        setGoAwayHandler { goAway ->
+        functionCallHandler = ::handleFunctionCall
+        transcriptHandler = { input, output -> onTranscription(input, output) }
+        goAwayHandler = { goAway ->
             Timber.w("Live session go-away, timeLeft=%s", goAway.timeLeft)
             // The server closes the connection shortly; end locally so the
             // wake-word detector can re-arm. Session resumption is a TODO.
@@ -204,7 +206,7 @@ class LiveVoiceManager @Inject constructor(
                 if (session != null) stopSession()
             }
         }
-        setEnableInterruptions(true)
+        enableInterruptions = true
     }
 
     private fun buildSystemInstruction(): String {
