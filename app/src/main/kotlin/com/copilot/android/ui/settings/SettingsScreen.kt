@@ -22,8 +22,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.copilot.android.core.security.SensitiveAppGuard
+import com.copilot.android.core.shizuku.ShizukuManager
 import com.copilot.android.service.CopilotAccessibilityService
 import com.copilot.android.service.CopilotNotificationListenerService
+import com.copilot.android.service.CopilotVoiceInteractionService
 import com.copilot.android.voice.WakeWordDetector
 import com.copilot.android.ui.theme.glassBackground
 
@@ -37,17 +39,25 @@ fun SettingsScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val wakeWordEnabled by viewModel.wakeWordEnabled.collectAsState(initial = false)
     val ttsEnabled by viewModel.ttsEnabled.collectAsState(initial = true)
-    val ttsAuto by viewModel.ttsAuto.collectAsState(initial = false)
+    val ttsAuto by viewModel.ttsAuto.collectAsState(initial = true)
+    val ttsVoiceId by viewModel.ttsVoiceId.collectAsState(initial = "")
+    val phononVoices by viewModel.phononVoices.collectAsState()
     val overlayLocked by viewModel.overlayLocked.collectAsState(initial = false)
     val idleTimeoutSec by viewModel.overlayIdleTimeoutSec.collectAsState(initial = 30)
     val theme by viewModel.theme.collectAsState(initial = "system")
     val protectedPackages by viewModel.protectedPackages.collectAsState(initial = emptySet())
+    val shizukuState by viewModel.shizukuState.collectAsState()
 
     var isAccessibilityGranted by remember { mutableStateOf(CopilotAccessibilityService.isConnected) }
     var isNotificationGranted by remember {
         mutableStateOf(CopilotNotificationListenerService.isPermissionGranted(context))
     }
     var isOverlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var isAssistantDefault by remember { mutableStateOf(isCopilotAssistant(context)) }
+
+    fun refreshAssistantState() {
+        isAssistantDefault = isCopilotAssistant(context)
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -55,6 +65,7 @@ fun SettingsScreen(
                 isAccessibilityGranted = CopilotAccessibilityService.isConnected
                 isNotificationGranted = CopilotNotificationListenerService.isPermissionGranted(context)
                 isOverlayGranted = Settings.canDrawOverlays(context)
+                refreshAssistantState()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -123,6 +134,16 @@ fun SettingsScreen(
                     }
                 )
             }
+            item {
+                PermissionRow(
+                    icon = Icons.Outlined.SupportAgent,
+                    title = "Default Assistant",
+                    isGranted = isAssistantDefault,
+                    onFix = {
+                        context.startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+                    }
+                )
+            }
 
             // ---- Voice ----
             item { SettingsSectionHeader("Voice") }
@@ -158,6 +179,50 @@ fun SettingsScreen(
                     onToggle = viewModel::setTtsAuto,
                     enabled = ttsEnabled,
                 )
+            }
+            item {
+                var expanded by remember { mutableStateOf(false) }
+                LaunchedEffect(ttsEnabled) {
+                    if (ttsEnabled) viewModel.refreshPhononVoices()
+                }
+                Box {
+                    ListItem(
+                        headlineContent = { Text("Assistant Voice") },
+                        supportingContent = {
+                            val selected = phononVoices.firstOrNull { it.voiceId == ttsVoiceId }
+                            Text(
+                                selected?.displayName?.ifBlank { null }
+                                    ?: selected?.voiceId
+                                    ?: "Default (${ttsVoiceId.ifBlank { "freya" }})",
+                            )
+                        },
+                        leadingContent = { Icon(Icons.Outlined.Mic, null) },
+                        modifier = Modifier.clickable(enabled = ttsEnabled) { expanded = true },
+                    )
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Default") },
+                            onClick = {
+                                viewModel.setTtsVoiceId("")
+                                expanded = false
+                            },
+                        )
+                        phononVoices.forEach { voice ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        voice.displayName.ifBlank { voice.voiceId } +
+                                            " (${voice.voiceId})",
+                                    )
+                                },
+                                onClick = {
+                                    viewModel.setTtsVoiceId(voice.voiceId)
+                                    expanded = false
+                                },
+                            )
+                        }
+                    }
+                }
             }
 
             // ---- Overlay ----
@@ -224,6 +289,49 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+
+            // ---- Privileged Execution (Shizuku) ----
+            item { SettingsSectionHeader("Privileged Execution") }
+            item {
+                val (title, subtitle, granted) = when (shizukuState) {
+                    ShizukuManager.State.READY -> Triple(
+                        "Shizuku bridge",
+                        "Connected — shell-level tools available",
+                        true,
+                    )
+                    ShizukuManager.State.DENIED -> Triple(
+                        "Shizuku bridge",
+                        "Installed but permission denied — tap Grant",
+                        false,
+                    )
+                    ShizukuManager.State.STARTING -> Triple(
+                        "Shizuku bridge",
+                        "Connecting…",
+                        false,
+                    )
+                    else -> Triple(
+                        "Shizuku bridge",
+                        "Shizuku app not running — start it (ADB or root mode) to enable privileged tools",
+                        false,
+                    )
+                }
+                ListItem(
+                    headlineContent = { Text(title) },
+                    supportingContent = { Text(subtitle) },
+                    leadingContent = { Icon(Icons.Outlined.Security, null) },
+                    trailingContent = {
+                        if (granted) {
+                            Icon(
+                                Icons.Outlined.CheckCircle,
+                                contentDescription = "Connected",
+                                tint = MaterialTheme.colorScheme.tertiary,
+                            )
+                        } else if (shizukuState == ShizukuManager.State.DENIED) {
+                            TextButton(onClick = viewModel::requestShizukuPermission) { Text("Grant") }
+                        }
+                    },
+                )
             }
 
             // ---- Privacy Shield ----
@@ -403,4 +511,14 @@ private fun SwitchSettingRow(
         },
         modifier = Modifier.clickable(enabled = enabled) { onToggle(!checked) },
     )
+}
+
+private fun isCopilotAssistant(context: android.content.Context): Boolean {
+    // The active assistant's VoiceInteractionService component is published in
+    // Settings.Secure as "voice_interaction_service" (flattened ComponentName).
+    val active = Settings.Secure.getString(
+        context.contentResolver,
+        "voice_interaction_service",
+    ) ?: return false
+    return active.startsWith(context.packageName)
 }

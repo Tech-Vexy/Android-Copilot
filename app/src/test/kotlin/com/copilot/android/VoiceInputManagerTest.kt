@@ -28,6 +28,7 @@ class VoiceInputManagerTest {
     private lateinit var context: Context
     private lateinit var manager: VoiceInputManager
     private lateinit var fakeListener: android.speech.RecognitionListener
+    private lateinit var recognizer: SpeechRecognizer
 
     @Before
     fun setUp() {
@@ -40,7 +41,7 @@ class VoiceInputManagerTest {
         every { ContextCompat.checkSelfPermission(any(), any()) } returns PackageManager.PERMISSION_GRANTED
         every { ContextCompat.startForegroundService(any(), any()) } returns mockk()
 
-        val recognizer = mockk<SpeechRecognizer>(relaxed = true)
+        recognizer = mockk(relaxed = true)
         every { recognizer.setRecognitionListener(any()) } answers {
             fakeListener = firstArg()
             recognizer
@@ -89,7 +90,47 @@ class VoiceInputManagerTest {
         assertTrue(manager.isListening.value)
 
         fakeListener.onEndOfSpeech()
+        assertTrue(manager.isListening.value)
+        val results = mockk<Bundle> {
+            every { getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) } returns
+                arrayListOf("hello")
+        }
+        fakeListener.onResults(results)
         assertFalse(manager.isListening.value)
+    }
+
+    @Test
+    fun `startListening marks the bubble active before service startup completes`() {
+        manager.startListening()
+
+        assertTrue(manager.isListening.value)
+    }
+
+    @Test
+    fun `end of speech asks recognizer to stop microphone capture`() {
+        manager.startListening()
+        manager.startListeningFromService()
+
+        fakeListener.onEndOfSpeech()
+
+        verify { recognizer.stopListening() }
+        assertTrue(manager.isListening.value)
+    }
+
+    @Test
+    fun `final transcript pauses wake word while assistant responds`() {
+        manager.startListening()
+        manager.startListeningFromService()
+        fakeListener.onReadyForSpeech(Bundle())
+        val results = mockk<Bundle> {
+            every { getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) } returns
+                arrayListOf("hello")
+        }
+
+        fakeListener.onResults(results)
+
+        assertFalse(manager.isListening.value)
+        assertTrue(manager.isAssistantActive.value)
     }
 
     @Test

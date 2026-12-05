@@ -10,11 +10,11 @@ import org.junit.Test
 class CopilotForegroundServiceTypesTest {
 
     @Test
-    fun `assistant service starts without microphone foreground type on Android 14`() {
+    fun `assistant service includes microphone type for always-on wake word`() {
         val types = CopilotForegroundServiceTypes.assistant(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
 
-        assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE, types)
-        assertFalse((types and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) != 0)
+        assertTrue((types and ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) != 0)
+        assertTrue((types and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) != 0)
     }
 
     @Test
@@ -25,7 +25,9 @@ class CopilotForegroundServiceTypesTest {
     }
 
     @Test
-    fun `legacy assistant service uses manifest foreground type`() {
-        assertEquals(0, CopilotForegroundServiceTypes.assistant(Build.VERSION_CODES.TIRAMISU))
+    fun `legacy assistant service uses microphone type only before Android 14`() {
+        val types = CopilotForegroundServiceTypes.assistant(Build.VERSION_CODES.TIRAMISU)
+
+        assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE, types)
     }
 }

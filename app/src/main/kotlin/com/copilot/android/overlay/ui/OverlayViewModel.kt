@@ -63,6 +63,11 @@ class OverlayViewModel(
 
     private val _isListening = MutableStateFlow(false)
     val isListening: StateFlow<Boolean> = _isListening.asStateFlow()
+    val isSpeaking: StateFlow<Boolean> = ttsManager.isSpeaking
+
+    /** Word currently being spoken by Phonon (word-timestamp driven). */
+    private val _currentSpokenWord = MutableStateFlow<String?>(null)
+    val currentSpokenWord: StateFlow<String?> = _currentSpokenWord.asStateFlow()
 
     /**
      * Live partial transcription text to show in the input field while the user
@@ -76,6 +81,10 @@ class OverlayViewModel(
 
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
+
+    /** Text of the last failed turn, offered as a one-tap retry in the error banner. */
+    private val _errorRetryText = MutableStateFlow<String?>(null)
+    val errorRetryText: StateFlow<String?> = _errorRetryText.asStateFlow()
 
     private val _inferenceSource = MutableStateFlow<InferenceSource?>(null)
     val inferenceSource: StateFlow<InferenceSource?> = _inferenceSource.asStateFlow()
@@ -97,6 +106,18 @@ class OverlayViewModel(
                 _isListening.value = listening
             }
         }
+
+        // Phonon word timestamps → karaoke-style current word for the overlay
+        viewModelScope.launch {
+            ttsManager.spokenWords.collect { timestamp ->
+                _currentSpokenWord.value = timestamp.word
+            }
+        }
+        viewModelScope.launch {
+            ttsManager.isSpeaking.collect { speaking ->
+                if (!speaking) _currentSpokenWord.value = null
+            }
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -108,7 +129,10 @@ class OverlayViewModel(
         if (trimmed.isEmpty() || _isSending.value) return
 
         _isSending.value = true
+        voiceInputManager.setAssistantActive(true)
+        if (ttsManager.isBusy.value) ttsManager.stop()
         _errorMessage.value = null
+        _errorRetryText.value = null
         _planProgress.value = null
         _inFlightUserMessage.value = ChatMessage(text = trimmed, fromUser = true)
         _streamingAgentMessage.value = ChatMessage(text = "", fromUser = false)
@@ -120,6 +144,7 @@ class OverlayViewModel(
                 _inFlightUserMessage.value = null
                 _streamingAgentMessage.value = null
                 _isSending.value = false
+                voiceInputManager.setAssistantActive(false)
             }
         }
     }
@@ -127,6 +152,7 @@ class OverlayViewModel(
     fun confirmAction(actionId: String) {
         if (_isSending.value) return
         _isSending.value = true
+        voiceInputManager.setAssistantActive(true)
         viewModelScope.launch {
             try {
                 collectAgentEvents(agentRunner.confirmAction(actionId))
@@ -134,6 +160,7 @@ class OverlayViewModel(
                 _inFlightUserMessage.value = null
                 _streamingAgentMessage.value = null
                 _isSending.value = false
+                voiceInputManager.setAssistantActive(false)
             }
         }
     }
@@ -141,6 +168,7 @@ class OverlayViewModel(
     fun selectChoice(choiceId: String, optionId: String) {
         if (_isSending.value) return
         _isSending.value = true
+        voiceInputManager.setAssistantActive(true)
         viewModelScope.launch {
             try {
                 collectAgentEvents(agentRunner.selectChoice(choiceId, optionId))
@@ -148,6 +176,7 @@ class OverlayViewModel(
                 _inFlightUserMessage.value = null
                 _streamingAgentMessage.value = null
                 _isSending.value = false
+                voiceInputManager.setAssistantActive(false)
             }
         }
     }
@@ -171,6 +200,15 @@ class OverlayViewModel(
 
     fun dismissError() {
         _errorMessage.value = null
+        _errorRetryText.value = null
+    }
+
+    /** Resends the last failed user message. */
+    fun retryLastMessage() {
+        val text = _errorRetryText.value ?: return
+        _errorRetryText.value = null
+        _errorMessage.value = null
+        sendMessage(text)
     }
 
     fun speakMessage(text: String) {
@@ -178,9 +216,11 @@ class OverlayViewModel(
     }
 
     fun toggleMic() {
+        if (_isSending.value) return
         if (_isListening.value) {
             voiceInputManager.stopListening()
         } else {
+            if (ttsManager.isBusy.value) ttsManager.stop()
             voiceInputManager.startListening()
         }
     }
@@ -198,9 +238,15 @@ class OverlayViewModel(
     // -----------------------------------------------------------------------
 
     private suspend fun collectAgentEvents(events: Flow<AgentEvent>) {
+        var speechStreamStarted = false
         events.collect { event ->
             when (event) {
                 is AgentEvent.Token -> {
+                    if (!speechStreamStarted) {
+                        speechStreamStarted = true
+                        ttsManager.beginSpeechStream()
+                    }
+                    ttsManager.appendSpeechDelta(event.text)
                     val current = _streamingAgentMessage.value
                     _streamingAgentMessage.value = (current ?: ChatMessage(text = "", fromUser = false))
                         .let { it.copy(text = it.text + event.text) }
@@ -210,13 +256,22 @@ class OverlayViewModel(
                     _inFlightUserMessage.value = null
                     _streamingAgentMessage.value = null
                     if (event.fullText.isNotBlank()) {
-                        ttsManager.speakIfAuto(event.fullText)
+                        if (speechStreamStarted) {
+                            ttsManager.endSpeechStream(event.fullText)
+                        } else {
+                            ttsManager.speakIfAuto(event.fullText)
+                        }
                     }
+                    speechStreamStarted = false
                 }
                 is AgentEvent.NeedsChoice -> {
                     // Options render from agentRunner.pendingChoices as tappable cards.
                     _inFlightUserMessage.value = null
                     _streamingAgentMessage.value = null
+                    if (speechStreamStarted) {
+                        speechStreamStarted = false
+                        ttsManager.endSpeechStream("")
+                    }
                 }
                 is AgentEvent.ProgressUpdate -> {
                     _planProgress.value = PlanProgress(
@@ -229,11 +284,20 @@ class OverlayViewModel(
                     // Confirmation cards are rendered directly from agentRunner.pendingActions.
                     _inFlightUserMessage.value = null
                     _streamingAgentMessage.value = null
+                    if (speechStreamStarted) {
+                        speechStreamStarted = false
+                        ttsManager.endSpeechStream("")
+                    }
                 }
                 is AgentEvent.Error -> {
                     Timber.w("Agent error: %s", event.userMessage)
+                    _errorRetryText.value = _inFlightUserMessage.value?.text
                     _inFlightUserMessage.value = null
                     _streamingAgentMessage.value = null
+                    if (speechStreamStarted) {
+                        speechStreamStarted = false
+                        ttsManager.endSpeechStream("")
+                    }
                     _errorMessage.value = event.userMessage
                 }
                 is AgentEvent.ToolCall -> { /* Silent — result appended to ResponseComplete */ }

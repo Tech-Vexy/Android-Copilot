@@ -1,6 +1,8 @@
 package com.copilot.android.overlay.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
@@ -15,6 +17,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.WarningAmber
@@ -25,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
@@ -44,11 +48,9 @@ import kotlinx.coroutines.delay
 /**
  * Root Compose entry point for the overlay.
  *
- * Voice-first, human-in-the-loop design: a collapsed pill that expands into a
- * slim bottom sheet (Gemini Live style). The sheet shows live status, the
- * latest agent reply, and any pending confirmations/choices — the rest of the
- * screen stays visible and interactive. There is intentionally no chat
- * history: Copilot is an agent, not a chatbot.
+ * Voice-first, human-in-the-loop design: a floating voice control stays
+ * collapsed during normal conversations and expands only for pending
+ * confirmations or choices. There is intentionally no chat history.
  *
  * @param onDrag called with (dx, dy) to let [com.copilot.android.overlay.OverlayManager] move the window.
  * @param onExpandedChanged notifies the manager to toggle focusability for IME input.
@@ -65,11 +67,14 @@ fun OverlayRoot(
     val pendingChoices by viewModel.pendingChoices.collectAsState()
     val planProgress by viewModel.planProgress.collectAsState()
     val isListening by viewModel.isListening.collectAsState()
+    val isSpeaking by viewModel.isSpeaking.collectAsState()
     val isSending by viewModel.isSending.collectAsState()
     val errorMessage by viewModel.errorMessage.collectAsState()
     val inferenceSource by viewModel.inferenceSource.collectAsState()
     val idleTimeoutSec by viewModel.idleTimeoutSec.collectAsState(initial = 30)
     val partialTranscript by viewModel.partialTranscript.collectAsState()
+    val currentSpokenWord by viewModel.currentSpokenWord.collectAsState()
+    val errorRetryText by viewModel.errorRetryText.collectAsState()
 
     // Latest agent reply — the only "message" the sheet displays.
     val lastAgentText = remember(messages) {
@@ -80,11 +85,13 @@ fun OverlayRoot(
         onExpandedChanged(isExpanded)
     }
 
-    // Auto-open the sheet when the agent is working or needs a decision, so
-    // wake-word and voice-initiated flows are visible without a manual tap.
-    LaunchedEffect(isSending, pendingActions.isNotEmpty(), pendingChoices.isNotEmpty()) {
-        if (isSending || pendingActions.isNotEmpty() || pendingChoices.isNotEmpty()) {
+    // Keep ordinary voice conversations on the floating control; only open
+    // the sheet when an explicit user decision is required.
+    LaunchedEffect(pendingActions.isNotEmpty(), pendingChoices.isNotEmpty()) {
+        if (pendingActions.isNotEmpty() || pendingChoices.isNotEmpty()) {
             viewModel.expand()
+        } else {
+            viewModel.collapse()
         }
     }
 
@@ -97,12 +104,14 @@ fun OverlayRoot(
             BottomSheet(
                 lastAgentText = lastAgentText,
                 partialTranscript = partialTranscript,
+                spokenWord = currentSpokenWord,
                 pendingActions = pendingActions,
                 pendingChoices = pendingChoices,
                 planProgress = planProgress,
                 isListening = isListening,
                 isSending = isSending,
                 errorMessage = errorMessage,
+                canRetryError = errorRetryText != null,
                 inferenceSource = inferenceSource,
                 idleTimeoutSec = idleTimeoutSec,
                 onDrag = onDrag,
@@ -114,6 +123,7 @@ fun OverlayRoot(
                 onDismissChoice = viewModel::dismissChoice,
                 onSpeak = viewModel::speakMessage,
                 onDismissError = viewModel::dismissError,
+                onRetryError = viewModel::retryLastMessage,
                 onClose = viewModel::collapse,
             )
         }
@@ -121,14 +131,11 @@ fun OverlayRoot(
         if (!isExpanded) {
             CollapsedPill(
                 isListening = isListening,
+                isSpeaking = isSpeaking,
+                isSending = isSending,
                 pendingCount = pendingActions.size + pendingChoices.size,
                 onDrag = onDrag,
-                onTap = {
-                    viewModel.expand()
-                    // Voice-first: start listening on tap, but don't interrupt
-                    // an in-progress wake-word capture.
-                    if (!isListening) viewModel.toggleMic()
-                },
+                onTap = viewModel::toggleMic,
             )
         }
     }
@@ -137,6 +144,8 @@ fun OverlayRoot(
 @Composable
 private fun CollapsedPill(
     isListening: Boolean,
+    isSpeaking: Boolean,
+    isSending: Boolean,
     pendingCount: Int,
     onDrag: (dx: Float, dy: Float) -> Unit,
     onTap: () -> Unit,
@@ -144,7 +153,14 @@ private fun CollapsedPill(
     val pillColor = when {
         pendingCount > 0 -> MaterialTheme.colorScheme.error
         isListening -> MaterialTheme.colorScheme.tertiary
+        isSpeaking -> MaterialTheme.colorScheme.secondary
+        isSending -> MaterialTheme.colorScheme.surfaceVariant
         else -> MaterialTheme.colorScheme.primary
+    }
+    val contentColor = if (isSending) {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        Color.White
     }
 
     FloatingActionButton(
@@ -152,7 +168,12 @@ private fun CollapsedPill(
         modifier = Modifier
             .size(56.dp)
             .semantics {
-                contentDescription = if (isListening) "Stop voice chat" else "Start voice chat"
+                contentDescription = when {
+                    isListening -> "Stop voice command"
+                    isSpeaking -> "Copilot is speaking"
+                    isSending -> "Copilot is thinking"
+                    else -> "Start voice command"
+                }
             }
             .pointerInput(Unit) {
                 detectDragGestures { _, dragAmount ->
@@ -160,12 +181,18 @@ private fun CollapsedPill(
                 }
             },
         containerColor = pillColor,
-        contentColor = Color.White,
+        contentColor = contentColor,
         shape = CircleShape,
         elevation = FloatingActionButtonDefaults.elevation(8.dp),
     ) {
-        if (isListening) {
-            WaveformAnimation(Modifier.size(28.dp))
+        if (isListening || isSpeaking) {
+            WaveformAnimation(Modifier.size(28.dp), color = contentColor)
+        } else if (isSending) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(24.dp),
+                color = contentColor,
+                strokeWidth = 2.dp,
+            )
         } else {
             Surface(
                 modifier = Modifier.size(40.dp),
@@ -188,12 +215,14 @@ private fun CollapsedPill(
 private fun BottomSheet(
     lastAgentText: String,
     partialTranscript: String,
+    spokenWord: String?,
     pendingActions: List<PendingAction>,
     pendingChoices: List<PendingChoice>,
     planProgress: OverlayViewModel.PlanProgress?,
     isListening: Boolean,
     isSending: Boolean,
     errorMessage: String?,
+    canRetryError: Boolean,
     inferenceSource: InferenceSource?,
     idleTimeoutSec: Int,
     onDrag: (dx: Float, dy: Float) -> Unit,
@@ -205,9 +234,20 @@ private fun BottomSheet(
     onDismissChoice: (String) -> Unit,
     onSpeak: (String) -> Unit,
     onDismissError: () -> Unit,
+    onRetryError: () -> Unit,
     onClose: () -> Unit,
 ) {
     var inputText by remember { mutableStateOf("") }
+
+    // Avatar pulse synced to Phonon word timestamps — a small "bounce" each
+    // time the spoken word advances, giving the persona a talking cadence.
+    val avatarScale = remember { Animatable(1f) }
+    LaunchedEffect(spokenWord) {
+        if (spokenWord != null) {
+            avatarScale.snapTo(1.22f)
+            avatarScale.animateTo(1f, animationSpec = tween(durationMillis = 180))
+        }
+    }
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
 
     // Collapse back to the pill after an idle period with nothing pending.
@@ -260,7 +300,12 @@ private fun BottomSheet(
                 )
                 Spacer(Modifier.width(8.dp))
                 Surface(
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier
+                        .size(24.dp)
+                        .graphicsLayer {
+                            scaleX = avatarScale.value
+                            scaleY = avatarScale.value
+                        },
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surface,
                 ) {
@@ -322,18 +367,29 @@ private fun BottomSheet(
                         )
                     }
                     else -> {
-                        Text(
-                            text = lastAgentText.ifBlank { "Say “Hey Copilot” or tap the mic" },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (lastAgentText.isBlank()) {
-                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            // Karaoke caption driven by Phonon word timestamps.
+                            spokenWord?.let { word ->
+                                Text(
+                                    text = word,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Text(
+                                text = lastAgentText.ifBlank { "Say “Hey Copilot” or tap the mic" },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (lastAgentText.isBlank()) {
+                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         if (lastAgentText.isNotBlank()) {
                             IconButton(
                                 onClick = { onSpeak(lastAgentText) },
@@ -406,6 +462,16 @@ private fun BottomSheet(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (canRetryError) {
+                            IconButton(onClick = onRetryError, modifier = Modifier.size(24.dp)) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = "Retry last message",
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
                         IconButton(onClick = onDismissError, modifier = Modifier.size(24.dp)) {
                             Icon(
                                 imageVector = Icons.Default.Close,

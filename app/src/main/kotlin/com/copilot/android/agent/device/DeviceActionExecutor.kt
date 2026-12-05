@@ -28,6 +28,7 @@ class DeviceActionExecutor @Inject constructor(
     private val contentAgent: ContentAgent?,
     private val deviceInfoTools: DeviceInfoTools? = null,
     private val toolTelemetry: ToolTelemetry? = null,
+    private val shellTools: ShellTools? = null,
 ) {
     constructor(
         systemSettingsTools: SystemSettingsTools,
@@ -55,6 +56,14 @@ class DeviceActionExecutor @Inject constructor(
             success = result is ActionResult.Success,
             durationMs = System.currentTimeMillis() - start,
         )
+        // Post-action verification: read back state for tools that support it
+        // and surface the outcome to the model so it can react to drift.
+        if (result is ActionResult.Success) {
+            val note = runCatching {
+                systemSettingsTools.verifyStateChange(canonical, args)
+            }.getOrNull()
+            if (note != null) return ActionResult.Success("${result.message}\n$note")
+        }
         return result
     }
 
@@ -206,7 +215,17 @@ class DeviceActionExecutor @Inject constructor(
         )
         "launchApp" -> (args["packageName"] ?: args["appName"])
             ?.takeIf { it.isNotBlank() }
-            ?.let { systemSettingsTools.launchApp(it) }
+            ?.let { target ->
+                // Reclaim memory first when the device is under pressure so the
+                // target app actually gets scheduled.
+                val reclaimNote = deviceInfoTools?.reclaimMemoryIfLow()
+                val result = systemSettingsTools.launchApp(target)
+                if (reclaimNote != null && result is ActionResult.Success) {
+                    ActionResult.Success("$reclaimNote\n${result.message}")
+                } else {
+                    result
+                }
+            }
             ?: ActionResult.Failure("Missing required arg: packageName")
         "startCopilotService" -> systemSettingsTools.setCopilotServiceRunning(true)
         "stopCopilotService" -> systemSettingsTools.setCopilotServiceRunning(false)
@@ -234,6 +253,7 @@ class DeviceActionExecutor @Inject constructor(
         "pressRecents" -> systemSettingsTools.pressRecents()
         "scrollDown" -> systemSettingsTools.scrollDown()
         "scrollUp" -> systemSettingsTools.scrollUp()
+        "inspectScreen" -> systemSettingsTools.inspectScreen()
 
         // Contacts / calls / SMS
         "searchContacts" -> {
@@ -341,6 +361,83 @@ class DeviceActionExecutor @Inject constructor(
         "getCurrentLocation" ->
             deviceInfoTools?.getCurrentLocation()
                 ?: ActionResult.Failure("Device info tools are not available")
+        "diagnoseNetwork" ->
+            deviceInfoTools?.diagnoseNetwork()
+                ?: ActionResult.Failure("Device info tools are not available")
+        "getDevicePolicyStatus" -> deviceInfo(DeviceInfoTools::getDevicePolicyStatus)
+        "freeMemory" -> deviceInfo(DeviceInfoTools::freeMemory)
+        "shizukuStatus" ->
+            shellTools?.shizukuStatus()
+                ?: ActionResult.Failure("Shizuku tools are not available")
+        "deepDiagnostics" ->
+            shellTools?.deepDiagnostics()
+                ?: ActionResult.Failure("Shizuku tools are not available")
+        "listUserPackages" ->
+            shellTools?.listUserPackages()
+                ?: ActionResult.Failure("Shizuku tools are not available")
+        "listProcesses" ->
+            shellTools?.listProcesses()
+                ?: ActionResult.Failure("Shizuku tools are not available")
+        "getSystemProperty" -> {
+            val key = args["key"] ?: return ActionResult.Failure("Missing required arg: key")
+            shellTools?.getSystemProperty(key)
+                ?: ActionResult.Failure("Shizuku tools are not available")
+        }
+        "forceStopApp" -> {
+            val pkg = args["packageName"] ?: args["appName"]
+                ?: return ActionResult.Failure("Missing required arg: packageName")
+            shellTools?.forceStopApp(pkg)
+                ?: ActionResult.Failure("Shizuku tools are not available")
+        }
+        "getAppOps" -> {
+            val pkg = args["packageName"] ?: args["appName"]
+                ?: return ActionResult.Failure("Missing required arg: packageName")
+            shellTools?.getAppOps(pkg)
+                ?: ActionResult.Failure("Shizuku tools are not available")
+        }
+        "grantRuntimePermission" -> {
+            val pkg = args["packageName"] ?: args["appName"]
+                ?: return ActionResult.Failure("Missing required arg: packageName")
+            val perm = args["permission"]
+                ?: return ActionResult.Failure("Missing required arg: permission")
+            shellTools?.grantRuntimePermission(pkg, perm)
+                ?: ActionResult.Failure("Shizuku tools are not available")
+        }
+        "revokeRuntimePermission" -> {
+            val pkg = args["packageName"] ?: args["appName"]
+                ?: return ActionResult.Failure("Missing required arg: packageName")
+            val perm = args["permission"]
+                ?: return ActionResult.Failure("Missing required arg: permission")
+            shellTools?.revokeRuntimePermission(pkg, perm)
+                ?: ActionResult.Failure("Shizuku tools are not available")
+        }
+        "getSystemSetting" -> {
+            val ns = args["namespace"] ?: "system"
+            val key = args["key"] ?: return ActionResult.Failure("Missing required arg: key")
+            shellTools?.getSystemSetting(ns, key)
+                ?: ActionResult.Failure("Shizuku tools are not available")
+        }
+        "putSystemSetting" -> {
+            val ns = args["namespace"] ?: "system"
+            val key = args["key"] ?: return ActionResult.Failure("Missing required arg: key")
+            val value = args["value"] ?: return ActionResult.Failure("Missing required arg: value")
+            shellTools?.putSystemSetting(ns, key, value)
+                ?: ActionResult.Failure("Shizuku tools are not available")
+        }
+        "getAppStandbyBucket" -> {
+            val pkg = args["packageName"] ?: args["appName"]
+                ?: return ActionResult.Failure("Missing required arg: packageName")
+            shellTools?.getAppStandbyBucket(pkg)
+                ?: ActionResult.Failure("Shizuku tools are not available")
+        }
+        "setAppStandbyBucket" -> {
+            val pkg = args["packageName"] ?: args["appName"]
+                ?: return ActionResult.Failure("Missing required arg: packageName")
+            val bucket = args["bucket"]?.toIntOrNull()
+                ?: return ActionResult.Failure("Missing required arg: bucket")
+            shellTools?.setAppStandbyBucket(pkg, bucket)
+                ?: ActionResult.Failure("Shizuku tools are not available")
+        }
 
         else -> ActionResult.Failure("Unknown tool: $tool")
     }
@@ -389,8 +486,22 @@ class DeviceActionExecutor @Inject constructor(
             put("dismissNotification", RiskTier.SAFE)
             put("replyToNotification", RiskTier.IRREVERSIBLE)
             put("getAvailableSims", RiskTier.SAFE)
+            put("shizukuStatus", RiskTier.SAFE)
+            put("deepDiagnostics", RiskTier.SAFE)
+            put("listUserPackages", RiskTier.SAFE)
+            put("listProcesses", RiskTier.SAFE)
+            put("getSystemProperty", RiskTier.SAFE)
+            put("forceStopApp", RiskTier.CONFIRM)
+            put("getAppOps", RiskTier.SAFE)
+            put("grantRuntimePermission", RiskTier.CONFIRM)
+            put("revokeRuntimePermission", RiskTier.CONFIRM)
+            put("getSystemSetting", RiskTier.SAFE)
+            put("putSystemSetting", RiskTier.CONFIRM)
+            put("getAppStandbyBucket", RiskTier.SAFE)
+            put("setAppStandbyBucket", RiskTier.CONFIRM)
             put("undoLast", RiskTier.SAFE)
             put("describeScreen", RiskTier.SAFE)
+            put("inspectScreen", RiskTier.SAFE)
             put("proofreadText", RiskTier.SAFE)
             put("summariseText", RiskTier.SAFE)
         }

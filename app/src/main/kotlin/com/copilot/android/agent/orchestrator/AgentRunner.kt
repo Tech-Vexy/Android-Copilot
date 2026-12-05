@@ -68,6 +68,7 @@ class AgentRunner @Inject constructor(
     private val actionExecutor: DeviceActionExecutor,
     private val memoryAgent: MemoryAgent,
     private val workflowAgent: WorkflowAgent,
+    private val capabilityRegistry: com.copilot.android.agent.device.DeviceCapabilityRegistry? = null,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -561,7 +562,7 @@ class AgentRunner @Inject constructor(
 
         return when (actionExecutor.riskFor(resolvedAction.toolName)) {
             RiskTier.SAFE -> {
-                val result = actionExecutor.execute(resolvedAction.toolName, resolvedAction.args)
+                val result = executeTool(resolvedAction.toolName, resolvedAction.args)
                 Timber.i("SAFE tool executed: %s → %s", resolvedAction.toolName, result)
                 if (result is ActionResult.Success) {
                     workflowAgent.recordStep(
@@ -762,7 +763,14 @@ class AgentRunner @Inject constructor(
         val resume = pendingResumes.remove(actionId)
         val beforeSnapshot = contextProvider.snapshot.value
         val result = executeConfirmedAction(action)
-        val text = if (result.success) "✅ ${result.message}" else "⚠️ ${result.message}"
+        val launchNote = if (result.success && action.toolName == "launchApp") {
+            verifyAppLaunched(action.args)
+        } else null
+        val text = buildString {
+            append(if (result.success) "✅ " else "⚠️ ")
+            append(result.message)
+            launchNote?.let { append("\n").append(it) }
+        }
         appendAgentMessageNow("${action.title}\n$text", sid)
         emit(AgentEvent.Token("$text\n"))
 
@@ -852,12 +860,16 @@ class AgentRunner @Inject constructor(
 
     private data class ConfirmedResult(val success: Boolean, val message: String)
 
+    /** Routes tool execution through the capability registry's privilege gate when present. */
+    private suspend fun executeTool(toolName: String, args: Map<String, String>): ActionResult =
+        capabilityRegistry?.execute(toolName, args) ?: actionExecutor.execute(toolName, args)
+
     private suspend fun executeConfirmedAction(action: PendingAction): ConfirmedResult = when (action.toolName) {
         "runWorkflow" -> runWorkflowConfirmed(action.args["name"])
         "saveWorkflow" -> saveWorkflowConfirmed(action.args)
         "deleteWorkflow" -> deleteWorkflowConfirmed(action.args["name"])
         "stopWorkflowRecording" -> stopWorkflowRecordingConfirmed(action.args["triggerPhrase"])
-        else -> when (val result = actionExecutor.execute(action.toolName, action.args)) {
+        else -> when (val result = executeTool(action.toolName, action.args)) {
             is ActionResult.Success -> {
                 workflowAgent.recordStep(
                     action.toolName,
@@ -867,6 +879,26 @@ class AgentRunner @Inject constructor(
                 ConfirmedResult(true, result.message)
             }
             is ActionResult.Failure -> ConfirmedResult(false, result.message)
+        }
+    }
+
+    /**
+     * Post-launch verification: gives the activity manager a moment to bring
+     * the target forward, then checks the accessibility-reported foreground
+     * package against the requested target.
+     */
+    private suspend fun verifyAppLaunched(args: Map<String, String>): String? {
+        val target = (args["packageName"] ?: args["appName"])?.trim()
+            ?.takeIf { it.isNotBlank() } ?: return null
+        kotlinx.coroutines.delay(LAUNCH_VERIFY_DELAY_MS)
+        val fg = contextProvider.snapshot.value.foregroundApp ?: return null
+        val matches = fg.packageName == target ||
+            fg.packageName.startsWith("$target.") ||
+            fg.appLabel.equals(target, ignoreCase = true)
+        return if (matches) {
+            "✓ verified — ${fg.appLabel} is in the foreground"
+        } else {
+            "⚠ could not confirm '$target' reached the foreground (current: ${fg.appLabel})"
         }
     }
 
@@ -995,6 +1027,7 @@ class AgentRunner @Inject constructor(
             appendLine("=== WHAT I KNOW ABOUT YOU ===")
             if (memories.isNotBlank()) appendLine(memories) else appendLine("No prior preferences stored yet.")
             appendLine()
+            capabilityRegistry?.let { append(it.describeForPrompt()); appendLine() }
             append(context)
         }
     }
@@ -1069,6 +1102,7 @@ class AgentRunner @Inject constructor(
         private const val MAX_ACTION_RESULT_CHARS = 500
         private const val MAX_CHOICE_OPTIONS = 8
         private const val UI_REFRESH_TIMEOUT_MS = 1_200L
+        private const val LAUNCH_VERIFY_DELAY_MS = 900L
         private val COMPUTER_USE_INTENT_REGEX = Regex(
             "(?i)\\b(tap|click|type|scroll|swipe|select|fill in|open|launch|navigate|press back|press home|press recents|" +
                 "on[- ]screen|screen element|interact with (?:the )?screen)\\b"

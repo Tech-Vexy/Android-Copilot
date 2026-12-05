@@ -106,7 +106,10 @@ class CopilotVoiceService : Service() {
         const val ACTION_STOP = "com.copilot.android.STOP_VOICE_CAPTURE"
 
         fun start(context: Context): Boolean = try {
-            val intent = Intent(context, CopilotVoiceService::class.java).setAction(ACTION_START)
+            // Don't chain setAction(): in local unit tests android.jar stubs
+            // return null for non-void methods, which would null the intent.
+            val intent = Intent(context, CopilotVoiceService::class.java)
+            intent.action = ACTION_START
             ContextCompat.startForegroundService(context, intent)
             true
         } catch (e: Exception) {
@@ -116,7 +119,8 @@ class CopilotVoiceService : Service() {
 
         fun stop(context: Context) {
             try {
-                val intent = Intent(context, CopilotVoiceService::class.java).setAction(ACTION_STOP)
+                val intent = Intent(context, CopilotVoiceService::class.java)
+                intent.action = ACTION_STOP
                 context.startService(intent)
             } catch (e: Exception) {
                 Timber.w(e, "Could not stop voice capture service")

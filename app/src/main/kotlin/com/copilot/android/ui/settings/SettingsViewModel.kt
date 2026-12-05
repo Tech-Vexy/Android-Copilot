@@ -2,25 +2,36 @@ package com.copilot.android.ui.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.copilot.android.core.shizuku.ShizukuManager
+import com.copilot.android.core.tts.PhononTtsEngine
 import com.copilot.android.data.prefs.CopilotPreferences
 import com.copilot.android.voice.WakeWordDetector
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val preferences: CopilotPreferences,
+    private val phononTts: PhononTtsEngine,
+    private val shizukuManager: ShizukuManager,
     wakeWordDetector: WakeWordDetector,
 ) : ViewModel() {
     val wakeWordEnabled: Flow<Boolean> = preferences.isWakeWordEnabled
     val ttsEnabled: Flow<Boolean> = preferences.isTtsEnabled
     val ttsAuto: Flow<Boolean> = preferences.isTtsAuto
+    val ttsVoiceId: Flow<String> = preferences.ttsVoiceId
     val overlayLocked: Flow<Boolean> = preferences.isOverlayLocked
     val overlayIdleTimeoutSec: Flow<Int> = preferences.overlayIdleTimeoutSec
     val theme: Flow<String> = preferences.theme
     val protectedPackages: Flow<Set<String>> = preferences.protectedPackages
+
+    /** Shizuku privileged-bridge state for the Settings status row. */
+    val shizukuState: StateFlow<ShizukuManager.State> = shizukuManager.state
 
     /**
      * Whether a wake-word engine is actually bundled.
@@ -28,9 +39,21 @@ class SettingsViewModel @Inject constructor(
      */
     val wakeWordAvailable: Boolean = wakeWordDetector.isAvailable
 
+    private val _phononVoices = MutableStateFlow<List<com.google.mediapipe.tasks.audio.texttospeech.VoiceInfo>>(emptyList())
+    val phononVoices: StateFlow<List<com.google.mediapipe.tasks.audio.texttospeech.VoiceInfo>> =
+        _phononVoices.asStateFlow()
+
+    /** Loads the Phonon voice list (initialises the model if needed). */
+    fun refreshPhononVoices() = viewModelScope.launch {
+        if (phononTts.ensureReady()) {
+            _phononVoices.value = phononTts.availableVoices()
+        }
+    }
+
     fun setWakeWordEnabled(v: Boolean) = viewModelScope.launch { preferences.setWakeWordEnabled(v) }
     fun setTtsEnabled(v: Boolean) = viewModelScope.launch { preferences.setTtsEnabled(v) }
     fun setTtsAuto(v: Boolean) = viewModelScope.launch { preferences.setTtsAuto(v) }
+    fun setTtsVoiceId(v: String) = viewModelScope.launch { preferences.setTtsVoiceId(v) }
     fun setOverlayLocked(v: Boolean) = viewModelScope.launch { preferences.setOverlayLocked(v) }
     fun setOverlayIdleTimeoutSec(sec: Int) = viewModelScope.launch { preferences.setOverlayIdleTimeoutSec(sec) }
     fun setTheme(v: String) = viewModelScope.launch { preferences.setTheme(v) }
@@ -40,4 +63,5 @@ class SettingsViewModel @Inject constructor(
     fun removeProtectedPackage(packageName: String) = viewModelScope.launch {
         preferences.removeProtectedPackage(packageName)
     }
+    fun requestShizukuPermission() = shizukuManager.requestPermission()
 }

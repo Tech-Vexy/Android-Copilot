@@ -16,6 +16,11 @@
     <!-- Overlay bubble over other apps -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
+    <!-- Network: model downloads, cloud inference -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
+
     <!-- Voice input (wake word + STT) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
@@ -31,7 +36,6 @@
     <uses-permission android:name="android.permission.BLUETOOTH" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.CHANGE_CONFIGURATION"
@@ -94,7 +98,7 @@
         <service
             android:name=".service.CopilotService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
+            android:foregroundServiceType="specialUse|microphone">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="AI assistant overlay service" />
@@ -104,6 +108,40 @@
             android:name=".service.CopilotVoiceService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+
+        <!-- ======================================================
+             DIGITAL ASSISTANT ROLE (power button, fingerprint,
+             gesture-pill hold, Home long-press — like Gemini Live)
+             ====================================================== -->
+        <service
+            android:name=".service.CopilotVoiceInteractionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <meta-data
+                android:name="android.voice_interaction"
+                android:resource="@xml/voice_interaction_service" />
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".service.CopilotVoiceInteractionSessionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_VOICE_INTERACTION">
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionSessionService" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".service.CopilotRecognitionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_RECOGNITION_SERVICE">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+            </intent-filter>
+        </service>
 
         <!-- ======================================================
              ACCESSIBILITY SERVICE (screen reading + UI actions)
@@ -147,6 +185,47 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
+
+        <!-- ======================================================
+             SHIZUKU PROVIDER (privileged execution bridge)
+             ====================================================== -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:multiprocess="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
+        <!-- Privileged shell service bound by Shizuku (shell/root UID) -->
+        <service
+            android:name=".core.shizuku.CopilotShellService"
+            android:exported="true"
+            android:permission="moe.shizuku.manager.permission.API_V23" />
+
+        <!-- ======================================================
+             HOME-SCREEN WIDGET
+             ====================================================== -->
+        <receiver
+            android:name=".service.CopilotWidgetProvider"
+            android:exported="false"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/copilot_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".service.CopilotWidgetReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.copilot.android.action.WIDGET_VOLUME_DOWN" />
+                <action android:name="com.copilot.android.action.WIDGET_VOLUME_UP" />
+            </intent-filter>
+        </receiver>
 
         <!-- ======================================================
              BOOT RECEIVER (restart service on boot)

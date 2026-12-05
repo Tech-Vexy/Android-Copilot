@@ -339,6 +339,36 @@ class SystemSettingsTools @Inject constructor(
         }
     }
 
+    /**
+     * Lists the interactive/labelled accessibility nodes on the current screen.
+     * Read-only counterpart to [clickElement] — lets the agent see what UI
+     * elements exist (and their clickability) before acting.
+     */
+    suspend fun inspectScreen(): ActionResult {
+        accessibilityPolicyFailure()?.let { return it }
+        val service = CopilotAccessibilityService.instance
+            ?: return ActionResult.Failure("Accessibility Service not connected — enable it in Android Settings")
+        if (privacyShieldActive(service)) {
+            return ActionResult.Failure("Privacy Shield is active — screen inspection is blocked")
+        }
+        val nodes = service.getScreenNodes()
+        if (nodes.isEmpty()) {
+            return ActionResult.Success("No accessible UI elements detected on the current screen")
+        }
+        val listing = nodes.joinToString("\n") { node ->
+            buildString {
+                append("#${node.index}")
+                node.text?.let { append(" text=\"$it\"") }
+                node.contentDescription?.let { append(" desc=\"$it\"") }
+                node.className?.let { append(" [$it]") }
+                if (node.clickable) append(" clickable")
+                if (node.editable) append(" editable")
+                node.viewId?.let { append(" id=$it") }
+            }
+        }
+        return ActionResult.Success("${nodes.size} UI element(s) on screen:\n$listing")
+    }
+
     // -----------------------------------------------------------------------
     // Global navigation actions
     // -----------------------------------------------------------------------
@@ -448,6 +478,62 @@ class SystemSettingsTools @Inject constructor(
         AudioManager.RINGER_MODE_SILENT -> RingerModeArg.SILENT
         AudioManager.RINGER_MODE_VIBRATE -> RingerModeArg.VIBRATE
         AudioManager.RINGER_MODE_NORMAL -> RingerModeArg.NORMAL
+        else -> null
+    }
+
+    /**
+     * Reads back device state after a successful state-changing tool and
+     * returns a short verification note appended to the result, or null for
+     * tools with no deterministic read-back (settings-panel intents, UI taps).
+     */
+    fun verifyStateChange(tool: String, args: Map<String, String>): String? = when (tool) {
+        "setBrightness" -> {
+            val expected = args["level"]?.toIntOrNull() ?: return null
+            val actual = currentBrightnessPercent()
+                ?: return "⚠ brightness change could not be verified"
+            if (kotlin.math.abs(actual - expected) <= 3) {
+                "✓ verified — brightness now $actual%"
+            } else {
+                "⚠ brightness reads $actual% (expected ~$expected%)"
+            }
+        }
+        "setVolume" -> {
+            val expected = args["level"]?.toIntOrNull() ?: return null
+            val stream = args["stream"]?.uppercase()
+                ?.let { runCatching { AudioStreamArg.valueOf(it) }.getOrNull() }
+                ?: AudioStreamArg.MUSIC
+            val actual = currentVolumePercent(stream)
+                ?: return "⚠ volume change could not be verified"
+            if (kotlin.math.abs(actual - expected) <= 3) {
+                "✓ verified — ${stream.name.lowercase()} volume now $actual%"
+            } else {
+                "⚠ ${stream.name.lowercase()} volume reads $actual% (expected ~$expected%)"
+            }
+        }
+        "setRingerMode" -> {
+            val expected = args["mode"]?.uppercase()
+                ?.let { runCatching { RingerModeArg.valueOf(it) }.getOrNull() }
+                ?: return null
+            val actual = currentRingerMode()
+                ?: return "⚠ ringer mode could not be verified"
+            if (actual == expected) {
+                "✓ verified — ringer now ${actual.name.lowercase()}"
+            } else {
+                "⚠ ringer reads ${actual.name.lowercase()} (expected ${expected.name.lowercase()})"
+            }
+        }
+        "setDoNotDisturb" -> {
+            val enabled = args["enabled"]?.trim()?.lowercase() in setOf("true", "1", "yes", "on")
+            val nm = context.getSystemService(NotificationManager::class.java)
+                ?: return null
+            val actualEnabled =
+                nm.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_NONE
+            if (actualEnabled == enabled) {
+                "✓ verified — DND ${if (enabled) "on" else "off"}"
+            } else {
+                "⚠ DND reads ${if (actualEnabled) "on" else "off"}"
+            }
+        }
         else -> null
     }
 

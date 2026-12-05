@@ -21,8 +21,11 @@ import com.copilot.android.core.RiskTier
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import timber.log.Timber
+import java.net.InetAddress
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -110,6 +113,144 @@ class DeviceInfoTools @Inject constructor(
         } else "unvalidated"
         val metered = if (connectivityManager.isActiveNetworkMetered) "metered" else "unmetered"
         return ActionResult.Success("Network: $type ($validated, $metered)")
+    }
+
+    /**
+     * Deep network diagnostic: transport/capability detail, link properties
+     * (DNS servers, interfaces), captive-portal state, Wi-Fi signal when
+     * readable, and timed DNS resolution as a reachability probe.
+     */
+    suspend fun diagnoseNetwork(): ActionResult = withContext(Dispatchers.IO) {
+        val report = StringBuilder("=== NETWORK DIAGNOSTICS ===\n")
+        val network = connectivityManager.activeNetwork
+        if (network == null) {
+            return@withContext ActionResult.Success("No active network connection.")
+        }
+        val caps = connectivityManager.getNetworkCapabilities(network)
+        if (caps == null) {
+            return@withContext ActionResult.Success("Active network has no readable capabilities.")
+        }
+
+        val transports = buildList {
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) add("Wi-Fi")
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) add("cellular")
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) add("ethernet")
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH)) add("Bluetooth")
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) add("VPN")
+        }
+        report.append("Transport: ${transports.joinToString("+").ifBlank { "unknown" }}\n")
+        report.append("Validated: ${caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)}\n")
+        report.append("Internet: ${caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)}\n")
+        report.append(
+            "Captive portal: ${caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)}\n",
+        )
+        report.append("Metered: ${connectivityManager.isActiveNetworkMetered}\n")
+
+        connectivityManager.getLinkProperties(network)?.let { lp ->
+            if (lp.dnsServers.isNotEmpty()) {
+                report.append("DNS servers: ${lp.dnsServers.joinToString(", ")}\n")
+            }
+            lp.linkAddresses.takeIf { it.isNotEmpty() }?.let { addrs ->
+                report.append("Addresses: ${addrs.joinToString(", ") { it.address.hostAddress ?: "?" }}\n")
+            }
+        }
+
+        // Wi-Fi RSSI needs location permission on modern Android; report it
+        // only when readable rather than failing the whole diagnostic.
+        runCatching {
+            val wifi = context.applicationContext
+                .getSystemService(android.net.wifi.WifiManager::class.java)
+            wifi?.connectionInfo?.rssi?.let { rssi ->
+                report.append("Wi-Fi signal: $rssi dBm\n")
+            }
+        }
+
+        // DNS resolution timing doubles as a reachability probe.
+        listOf("dns.google", "connectivitycheck.gstatic.com").forEach { host ->
+            val elapsed = try {
+                val start = System.nanoTime()
+                val addresses = InetAddress.getAllByName(host)
+                "${(System.nanoTime() - start) / 1_000_000} ms -> " +
+                    addresses.joinToString(",") { it.hostAddress ?: "?" }
+            } catch (e: Exception) {
+                "FAILED (${e.javaClass.simpleName})"
+            }
+            report.append("Resolve $host: $elapsed\n")
+        }
+
+        ActionResult.Success(report.toString().trimEnd())
+    }
+
+    /**
+     * Memory pressure check used before launching apps: when available memory
+     * is below the system's low-memory threshold, cached background processes
+     * are killed via [ActivityManager.killBackgroundProcesses] (requires the
+     * KILL_BACKGROUND_PROCESSES permission, which is install-time granted).
+     *
+     * Returns a human-readable note when apps were closed, null when memory
+     * was already sufficient.
+     */
+    fun reclaimMemoryIfLow(): String? {
+        val info = ActivityManager.MemoryInfo()
+        activityManager.getMemoryInfo(info)
+        if (info.availMem > info.threshold) return null
+
+        val ownPackage = context.packageName
+        val cachedPackages = activityManager.runningAppProcesses
+            ?.filter {
+                it.importance >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED &&
+                    (it.pkgList ?: emptyArray()).none { pkg -> pkg == ownPackage }
+            }
+            ?.flatMap { it.pkgList?.toList() ?: emptyList() }
+            ?.filter { it != ownPackage }
+            ?.distinct()
+            ?: emptyList()
+
+        if (cachedPackages.isEmpty()) {
+            return "Memory low (${formatBytes(info.availMem)} free) but no cached apps to close"
+        }
+        cachedPackages.forEach { pkg ->
+            runCatching { activityManager.killBackgroundProcesses(pkg) }
+        }
+        Timber.i("Memory reclaim: killed %d cached packages", cachedPackages.size)
+        return "Low memory — closed ${cachedPackages.size} background apps"
+    }
+
+    /** Explicit memory cleanup tool: reports pressure and reclaims if needed. */
+    fun freeMemory(): ActionResult {
+        val before = ActivityManager.MemoryInfo()
+        activityManager.getMemoryInfo(before)
+        val note = reclaimMemoryIfLow()
+        val after = ActivityManager.MemoryInfo()
+        activityManager.getMemoryInfo(after)
+        return ActionResult.Success(
+            buildString {
+                append("Memory: ${formatBytes(before.availMem)} free of ${formatBytes(before.totalMem)}")
+                append(" (threshold ${formatBytes(before.threshold)})\n")
+                append(note ?: "Memory is sufficient — no apps closed")
+                append("\nAfter: ${formatBytes(after.availMem)} free")
+            },
+        )
+    }
+
+    /**
+     * Reports this app's DevicePolicyManager privilege level — device owner,
+     * profile owner, or plain device admin. Used by the agent to know which
+     * privileged capabilities are actually reachable on this install.
+     */
+    fun getDevicePolicyStatus(): ActionResult {
+        val dpm = context.getSystemService(android.app.admin.DevicePolicyManager::class.java)
+            ?: return ActionResult.Failure("DevicePolicyManager unavailable")
+        val owner = dpm.isDeviceOwnerApp(context.packageName)
+        val profileOwner = dpm.isProfileOwnerApp(context.packageName)
+        val level = when {
+            owner -> "device owner"
+            profileOwner -> "profile owner"
+            else -> "standard app (level 1)"
+        }
+        return ActionResult.Success(
+            "Device policy: $level (deviceOwner=$owner, profileOwner=$profileOwner)",
+        )
     }
 
     fun getStorageStatus(): ActionResult {
@@ -240,6 +381,9 @@ class DeviceInfoTools @Inject constructor(
             "getDeviceInfo" to RiskTier.SAFE,
             "getBatteryStatus" to RiskTier.SAFE,
             "getNetworkStatus" to RiskTier.SAFE,
+            "diagnoseNetwork" to RiskTier.SAFE,
+            "getDevicePolicyStatus" to RiskTier.SAFE,
+            "freeMemory" to RiskTier.SAFE,
             "getStorageStatus" to RiskTier.SAFE,
             "getCurrentDateTime" to RiskTier.SAFE,
             "copyToClipboard" to RiskTier.SAFE,

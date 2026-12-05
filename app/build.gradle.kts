@@ -57,7 +57,7 @@ android {
 
     defaultConfig {
         applicationId = "com.copilot.android"
-        minSdk = 26 // WindowManager overlay + all APIs we need are stable from 26
+        minSdk = 31 // ML Kit GenAI speech recognition (AudioSource.fromMic) requires API 31
         targetSdk = 35
         versionCode = 1
         versionName = "1.0.0"
@@ -102,6 +102,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        aidl = true
     }
 
     packaging {
@@ -167,6 +168,16 @@ dependencies {
 
     // Google Play services (fused location provider)
     implementation(libs.play.services.location)
+
+    // ML Kit GenAI Speech Recognition (on-device STT)
+    implementation(libs.mlkit.genai.speech.recognition)
+
+    // MediaPipe Tasks Audio (Phonon TTS)
+    implementation(libs.mediapipe.tasks.audio)
+
+    // Shizuku privileged execution bridge
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
 
     // Utilities
     implementation(libs.timber)

@@ -23,6 +23,9 @@ mockk = "1.13.12"
 coroutines-test = "1.9.0"
 json = "20250107"
 kotlinx-serialization = "1.7.3"
+mlkit-genai-speech = "1.0.0-alpha1"
+mediapipe-tasks-audio = "1.2.3"
+shizuku = "13.1.5"
 
 [libraries]
 # AndroidX
@@ -61,6 +64,12 @@ firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.r
 firebase-ai = { group = "com.google.firebase", name = "firebase-ai", version = "18.1.0" }
 # Google Play services (fused location)
 play-services-location = { group = "com.google.android.gms", name = "play-services-location", version = "21.3.0" }
+# ML Kit GenAI Speech Recognition
+mlkit-genai-speech-recognition = { group = "com.google.mlkit", name = "genai-speech-recognition", version.ref = "mlkit-genai-speech" }
+mediapipe-tasks-audio = { group = "com.google.mediapipe", name = "tasks-audio", version.ref = "mediapipe-tasks-audio" }
+# Shizuku privileged execution bridge
+shizuku-api = { group = "dev.rikka.shizuku", name = "api", version.ref = "shizuku" }
+shizuku-provider = { group = "dev.rikka.shizuku", name = "provider", version.ref = "shizuku" }
 # Misc
 timber = { group = "com.jakewharton.timber", name = "timber", version.ref = "timber" }
 coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coil" }
