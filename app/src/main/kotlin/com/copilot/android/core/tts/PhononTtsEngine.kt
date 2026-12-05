@@ -6,6 +6,7 @@ import android.media.AudioTrack
 import android.content.Context
 import com.google.mediapipe.tasks.audio.texttospeech.TextToSpeech
 import com.google.mediapipe.tasks.audio.texttospeech.TextToSpeechOptions
+import com.google.mediapipe.tasks.audio.texttospeech.TtsStream
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -15,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -50,6 +52,11 @@ class PhononTtsEngine @Inject constructor(
     private var audioTrack: AudioTrack? = null
     private var playbackJob: Job? = null
     private var generation = 0L
+
+    // Token-to-speech streaming state
+    private var ttsStream: TtsStream? = null
+    private var streamReaderJob: Job? = null
+    private val streamMutex = Mutex()
 
     /** Whether the model bundle is already on disk (no network needed). */
     fun isModelDownloaded(): Boolean = modelFile.isFile && modelFile.length() > MIN_MODEL_BYTES
@@ -124,10 +131,87 @@ class PhononTtsEngine @Inject constructor(
         }
     }
 
+    /**
+     * Opens a [TtsStream] for token-to-speech: call [appendStreamText] with
+     * LLM deltas as they arrive, then [finishStream] when the response
+     * completes. Returns false when Phonon isn't ready — callers should fall
+     * back to [speak] with the full text.
+     */
+    fun beginStream(onFinished: (() -> Unit)? = null): Boolean {
+        val engine = tts ?: return false
+        stop()
+        val gen = generation
+        val stream = try {
+            engine.openStream()
+        } catch (e: Exception) {
+            Timber.w(e, "Phonon openStream failed")
+            return false
+        }
+        ttsStream = stream
+        var finishedNotified = false
+        fun notifyFinished() {
+            if (!finishedNotified) {
+                finishedNotified = true
+                onFinished?.invoke()
+            }
+        }
+        streamReaderJob = scope.launch {
+            try {
+                while (isActive) {
+                    val chunk = withContext(Dispatchers.IO) { stream.readNext() } ?: break
+                    if (gen != generation) break
+                    writePcm(chunk.samples, chunk.sampleRateHz)
+                }
+                drainAndStop()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.w(e, "Phonon stream read failed")
+            } finally {
+                if (gen == generation) {
+                    releaseAudioTrack()
+                    notifyFinished()
+                }
+            }
+        }
+        return true
+    }
+
+    fun appendStreamText(delta: String) {
+        val stream = ttsStream ?: return
+        if (delta.isEmpty()) return
+        scope.launch {
+            streamMutex.withLock {
+                runCatching { stream.pushText(delta) }
+                    .onFailure { Timber.w(it, "Phonon pushText failed") }
+            }
+        }
+    }
+
+    fun finishStream() {
+        val stream = ttsStream ?: return
+        ttsStream = null
+        scope.launch {
+            streamMutex.withLock {
+                runCatching { stream.finishInput() }
+            }
+            runCatching { stream.close() }
+        }
+    }
+
     fun stop() {
         generation++
         playbackJob?.cancel()
         playbackJob = null
+        streamReaderJob?.cancel()
+        streamReaderJob = null
+        ttsStream?.let { stream ->
+            ttsStream = null
+            scope.launch {
+                runCatching { stream.cancel() }
+                runCatching { stream.close() }
+            }
+        }
         runCatching { tts?.cancel() }
         runCatching {
             audioTrack?.let {

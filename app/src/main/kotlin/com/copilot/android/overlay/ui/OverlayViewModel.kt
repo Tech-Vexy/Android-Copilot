@@ -208,9 +208,15 @@ class OverlayViewModel(
     // -----------------------------------------------------------------------
 
     private suspend fun collectAgentEvents(events: Flow<AgentEvent>) {
+        var speechStreamStarted = false
         events.collect { event ->
             when (event) {
                 is AgentEvent.Token -> {
+                    if (!speechStreamStarted) {
+                        speechStreamStarted = true
+                        ttsManager.beginSpeechStream()
+                    }
+                    ttsManager.appendSpeechDelta(event.text)
                     val current = _streamingAgentMessage.value
                     _streamingAgentMessage.value = (current ?: ChatMessage(text = "", fromUser = false))
                         .let { it.copy(text = it.text + event.text) }
@@ -220,13 +226,22 @@ class OverlayViewModel(
                     _inFlightUserMessage.value = null
                     _streamingAgentMessage.value = null
                     if (event.fullText.isNotBlank()) {
-                        ttsManager.speakIfAuto(event.fullText)
+                        if (speechStreamStarted) {
+                            ttsManager.endSpeechStream(event.fullText)
+                        } else {
+                            ttsManager.speakIfAuto(event.fullText)
+                        }
                     }
+                    speechStreamStarted = false
                 }
                 is AgentEvent.NeedsChoice -> {
                     // Options render from agentRunner.pendingChoices as tappable cards.
                     _inFlightUserMessage.value = null
                     _streamingAgentMessage.value = null
+                    if (speechStreamStarted) {
+                        speechStreamStarted = false
+                        ttsManager.endSpeechStream("")
+                    }
                 }
                 is AgentEvent.ProgressUpdate -> {
                     _planProgress.value = PlanProgress(
@@ -239,11 +254,19 @@ class OverlayViewModel(
                     // Confirmation cards are rendered directly from agentRunner.pendingActions.
                     _inFlightUserMessage.value = null
                     _streamingAgentMessage.value = null
+                    if (speechStreamStarted) {
+                        speechStreamStarted = false
+                        ttsManager.endSpeechStream("")
+                    }
                 }
                 is AgentEvent.Error -> {
                     Timber.w("Agent error: %s", event.userMessage)
                     _inFlightUserMessage.value = null
                     _streamingAgentMessage.value = null
+                    if (speechStreamStarted) {
+                        speechStreamStarted = false
+                        ttsManager.endSpeechStream("")
+                    }
                     _errorMessage.value = event.userMessage
                 }
                 is AgentEvent.ToolCall -> { /* Silent — result appended to ResponseComplete */ }
