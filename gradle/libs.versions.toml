@@ -23,7 +23,7 @@ mockk = "1.13.12"
 coroutines-test = "1.9.0"
 json = "20250107"
 kotlinx-serialization = "1.7.3"
-mlkit-genai-speech = "1.0.0-alpha2"
+mlkit-genai-speech = "1.0.0-alpha1"
 mediapipe-tasks-audio = "1.2.3"
 
 [libraries]
