@@ -22,6 +22,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.copilot.android.core.security.SensitiveAppGuard
+import com.copilot.android.core.shizuku.ShizukuManager
 import com.copilot.android.service.CopilotAccessibilityService
 import com.copilot.android.service.CopilotNotificationListenerService
 import com.copilot.android.service.CopilotVoiceInteractionService
@@ -45,6 +46,7 @@ fun SettingsScreen(
     val idleTimeoutSec by viewModel.overlayIdleTimeoutSec.collectAsState(initial = 30)
     val theme by viewModel.theme.collectAsState(initial = "system")
     val protectedPackages by viewModel.protectedPackages.collectAsState(initial = emptySet())
+    val shizukuState by viewModel.shizukuState.collectAsState()
 
     var isAccessibilityGranted by remember { mutableStateOf(CopilotAccessibilityService.isConnected) }
     var isNotificationGranted by remember {
@@ -287,6 +289,49 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+
+            // ---- Privileged Execution (Shizuku) ----
+            item { SettingsSectionHeader("Privileged Execution") }
+            item {
+                val (title, subtitle, granted) = when (shizukuState) {
+                    ShizukuManager.State.READY -> Triple(
+                        "Shizuku bridge",
+                        "Connected — shell-level tools available",
+                        true,
+                    )
+                    ShizukuManager.State.DENIED -> Triple(
+                        "Shizuku bridge",
+                        "Installed but permission denied — tap Grant",
+                        false,
+                    )
+                    ShizukuManager.State.STARTING -> Triple(
+                        "Shizuku bridge",
+                        "Connecting…",
+                        false,
+                    )
+                    else -> Triple(
+                        "Shizuku bridge",
+                        "Shizuku app not running — start it (ADB or root mode) to enable privileged tools",
+                        false,
+                    )
+                }
+                ListItem(
+                    headlineContent = { Text(title) },
+                    supportingContent = { Text(subtitle) },
+                    leadingContent = { Icon(Icons.Outlined.Security, null) },
+                    trailingContent = {
+                        if (granted) {
+                            Icon(
+                                Icons.Outlined.CheckCircle,
+                                contentDescription = "Connected",
+                                tint = MaterialTheme.colorScheme.tertiary,
+                            )
+                        } else if (shizukuState == ShizukuManager.State.DENIED) {
+                            TextButton(onClick = viewModel::requestShizukuPermission) { Text("Grant") }
+                        }
+                    },
+                )
             }
 
             // ---- Privacy Shield ----

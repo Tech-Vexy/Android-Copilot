@@ -56,6 +56,13 @@ class DeviceActionExecutor @Inject constructor(
             success = result is ActionResult.Success,
             durationMs = System.currentTimeMillis() - start,
         )
+        // Post-action verification: read back state for tools that support it
+        // and surface the outcome to the model so it can react to drift.
+        if (result is ActionResult.Success) {
+            systemSettingsTools.verifyStateChange(canonical, args)?.let { note ->
+                return ActionResult.Success("${result.message}\n$note")
+            }
+        }
         return result
     }
 

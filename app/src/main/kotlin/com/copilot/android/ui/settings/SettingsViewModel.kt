@@ -2,6 +2,7 @@ package com.copilot.android.ui.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.copilot.android.core.shizuku.ShizukuManager
 import com.copilot.android.core.tts.PhononTtsEngine
 import com.copilot.android.data.prefs.CopilotPreferences
 import com.copilot.android.voice.WakeWordDetector
@@ -17,6 +18,7 @@ import javax.inject.Inject
 class SettingsViewModel @Inject constructor(
     private val preferences: CopilotPreferences,
     private val phononTts: PhononTtsEngine,
+    private val shizukuManager: ShizukuManager,
     wakeWordDetector: WakeWordDetector,
 ) : ViewModel() {
     val wakeWordEnabled: Flow<Boolean> = preferences.isWakeWordEnabled
@@ -27,6 +29,9 @@ class SettingsViewModel @Inject constructor(
     val overlayIdleTimeoutSec: Flow<Int> = preferences.overlayIdleTimeoutSec
     val theme: Flow<String> = preferences.theme
     val protectedPackages: Flow<Set<String>> = preferences.protectedPackages
+
+    /** Shizuku privileged-bridge state for the Settings status row. */
+    val shizukuState: StateFlow<ShizukuManager.State> = shizukuManager.state
 
     /**
      * Whether a wake-word engine is actually bundled.
@@ -58,4 +63,5 @@ class SettingsViewModel @Inject constructor(
     fun removeProtectedPackage(packageName: String) = viewModelScope.launch {
         preferences.removeProtectedPackage(packageName)
     }
+    fun requestShizukuPermission() = shizukuManager.requestPermission()
 }

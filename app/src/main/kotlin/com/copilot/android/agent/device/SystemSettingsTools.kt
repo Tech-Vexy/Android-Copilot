@@ -481,6 +481,62 @@ class SystemSettingsTools @Inject constructor(
         else -> null
     }
 
+    /**
+     * Reads back device state after a successful state-changing tool and
+     * returns a short verification note appended to the result, or null for
+     * tools with no deterministic read-back (settings-panel intents, UI taps).
+     */
+    fun verifyStateChange(tool: String, args: Map<String, String>): String? = when (tool) {
+        "setBrightness" -> {
+            val expected = args["level"]?.toIntOrNull() ?: return null
+            val actual = currentBrightnessPercent()
+                ?: return "⚠ brightness change could not be verified"
+            if (kotlin.math.abs(actual - expected) <= 3) {
+                "✓ verified — brightness now $actual%"
+            } else {
+                "⚠ brightness reads $actual% (expected ~$expected%)"
+            }
+        }
+        "setVolume" -> {
+            val expected = args["level"]?.toIntOrNull() ?: return null
+            val stream = args["stream"]?.uppercase()
+                ?.let { runCatching { AudioStreamArg.valueOf(it) }.getOrNull() }
+                ?: AudioStreamArg.MUSIC
+            val actual = currentVolumePercent(stream)
+                ?: return "⚠ volume change could not be verified"
+            if (kotlin.math.abs(actual - expected) <= 3) {
+                "✓ verified — ${stream.name.lowercase()} volume now $actual%"
+            } else {
+                "⚠ ${stream.name.lowercase()} volume reads $actual% (expected ~$expected%)"
+            }
+        }
+        "setRingerMode" -> {
+            val expected = args["mode"]?.uppercase()
+                ?.let { runCatching { RingerModeArg.valueOf(it) }.getOrNull() }
+                ?: return null
+            val actual = currentRingerMode()
+                ?: return "⚠ ringer mode could not be verified"
+            if (actual == expected) {
+                "✓ verified — ringer now ${actual.name.lowercase()}"
+            } else {
+                "⚠ ringer reads ${actual.name.lowercase()} (expected ${expected.name.lowercase()})"
+            }
+        }
+        "setDoNotDisturb" -> {
+            val enabled = args["enabled"]?.trim()?.lowercase() in setOf("true", "1", "yes", "on")
+            val nm = context.getSystemService(NotificationManager::class.java)
+                ?: return null
+            val actualEnabled =
+                nm.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_NONE
+            if (actualEnabled == enabled) {
+                "✓ verified — DND ${if (enabled) "on" else "off"}"
+            } else {
+                "⚠ DND reads ${if (actualEnabled) "on" else "off"}"
+            }
+        }
+        else -> null
+    }
+
     companion object {
         val TOOL_RISKS = mapOf(
             "setWifi" to RiskTier.CONFIRM,

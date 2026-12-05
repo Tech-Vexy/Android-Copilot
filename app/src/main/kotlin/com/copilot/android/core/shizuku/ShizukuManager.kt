@@ -111,6 +111,14 @@ class ShizukuManager @Inject constructor(
         }
     }
 
+    /** Re-requests Shizuku permission (shows the system dialog when binder is alive). */
+    fun requestPermission() {
+        if (_state.value == State.DENIED || _state.value == State.STARTING) {
+            runCatching { Shizuku.requestPermission(REQUEST_CODE) }
+                .onFailure { Timber.w(it, "Shizuku permission request failed") }
+        }
+    }
+
     /** True when privileged execution is currently possible. */
     fun isReady(): Boolean = _state.value == State.READY && shellService != null
 
