@@ -11,11 +11,17 @@ import java.util.concurrent.TimeUnit
  * root in root mode). Runs fixed-shape commands on behalf of the app process;
  * callers must only send structured, reviewed commands — never raw LLM text.
  */
-class CopilotShellService : Service(), ICopilotShellService.Stub() {
+class CopilotShellService : Service() {
 
-    override fun onBind(intent: Intent?): IBinder = this
+    private val binder = object : ICopilotShellService.Stub() {
+        override fun exec(command: String): String =
+            this@CopilotShellService.exec(command)
+    }
 
-    override fun exec(command: String): String {
+    override fun onBind(intent: Intent?): IBinder = binder
+
+    /** Runs [command] via `sh -c` as the Shizuku user. */
+    fun exec(command: String): String {
         if (command.isBlank() || command.length > MAX_COMMAND_CHARS) {
             return "error: command rejected"
         }

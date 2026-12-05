@@ -98,7 +98,7 @@ class ShizukuManager @Inject constructor(
     private fun bindShellService() {
         try {
             val args = Shizuku.UserServiceArgs(
-                ComponentName(context.packageName, CopilotShellService::class.java),
+                ComponentName(context, CopilotShellService::class.java),
             )
                 .daemon(false)
                 .processNameSuffix("copilot_shell")
