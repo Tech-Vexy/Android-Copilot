@@ -11,6 +11,7 @@ import com.copilot.android.core.PendingChoice
 import com.copilot.android.core.tts.TtsManager
 import com.copilot.android.data.prefs.CopilotPreferences
 import com.copilot.android.voice.VoiceInputManager
+import com.copilot.android.voice.WakeWordDetector
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -29,6 +30,7 @@ import timber.log.Timber
 class OverlayViewModel(
     private val agentRunner: AgentRunner,
     private val voiceInputManager: VoiceInputManager,
+    private val wakeWordDetector: WakeWordDetector,
     private val ttsManager: TtsManager,
     preferences: CopilotPreferences,
 ) : ViewModel() {
@@ -61,8 +63,13 @@ class OverlayViewModel(
     private val _isExpanded = MutableStateFlow(false)
     val isExpanded: StateFlow<Boolean> = _isExpanded.asStateFlow()
 
-    private val _isListening = MutableStateFlow(false)
-    val isListening: StateFlow<Boolean> = _isListening.asStateFlow()
+    val isVoiceCaptureListening: StateFlow<Boolean> = voiceInputManager.isListening
+    val isWakeWordListening: StateFlow<Boolean> = wakeWordDetector.isListening
+    val isListening: StateFlow<Boolean> = combine(
+        voiceInputManager.isListening,
+        wakeWordDetector.isListening,
+    ) { voiceCapture, wakeWord -> voiceCapture || wakeWord }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
     val isSpeaking: StateFlow<Boolean> = ttsManager.isSpeaking
 
     /** Word currently being spoken by Phonon (word-timestamp driven). */
@@ -95,15 +102,7 @@ class OverlayViewModel(
             voiceInputManager.transcript.collect { transcript ->
                 if (transcript.isNotBlank()) {
                     sendMessage(transcript)
-                    _isListening.value = false
                 }
-            }
-        }
-
-        // Voice listening state → overlay
-        viewModelScope.launch {
-            voiceInputManager.isListening.collect { listening ->
-                _isListening.value = listening
             }
         }
 
@@ -217,7 +216,7 @@ class OverlayViewModel(
 
     fun toggleMic() {
         if (_isSending.value) return
-        if (_isListening.value) {
+        if (voiceInputManager.isListening.value) {
             voiceInputManager.stopListening()
         } else {
             if (ttsManager.isBusy.value) ttsManager.stop()

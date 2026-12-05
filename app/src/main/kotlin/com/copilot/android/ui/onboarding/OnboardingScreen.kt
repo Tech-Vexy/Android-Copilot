@@ -350,7 +350,7 @@ private fun onboardingSteps(): List<OnboardingStep> = listOf(
     ),
     OnboardingStep(
         title = "AI Inference Setup",
-        description = "Copilot uses on-device Gemini Nano when available, with cloud Gemini as a fallback for more complex tasks.",
+        description = "Copilot uses Gemini 4 Hydrogen in the cloud for assistant responses.",
         icon = Icons.Outlined.Cloud,
         primaryLabel = "Done — Start Copilot",
         isSkippable = false,

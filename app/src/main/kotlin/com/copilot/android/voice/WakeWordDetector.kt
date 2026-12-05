@@ -15,10 +15,13 @@ import com.copilot.android.data.prefs.CopilotPreferences
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import java.util.Locale
@@ -50,6 +53,7 @@ class WakeWordDetector @Inject constructor(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val handler = Handler(Looper.getMainLooper())
+    private var listeningJob: Job? = null
 
     @Volatile
     private var recognizer: SpeechRecognizer? = null
@@ -57,16 +61,20 @@ class WakeWordDetector @Inject constructor(
     @Volatile
     private var active = false
 
+    private val _isListening = MutableStateFlow(false)
+    val isListening: StateFlow<Boolean> = _isListening.asStateFlow()
+
     /** Whether a speech recognizer is available on this device. */
     val isAvailable: Boolean
         get() = SpeechRecognizer.isRecognitionAvailable(context)
 
     fun start() {
+        if (listeningJob?.isActive == true) return
         if (!isAvailable) {
             Timber.i("WakeWordDetector: no speech recognizer — wake word is inactive")
             return
         }
-        scope.launch {
+        listeningJob = scope.launch {
             combine(
                 preferences.isWakeWordEnabled,
                 voiceInputManager.isListening,
@@ -90,7 +98,9 @@ class WakeWordDetector @Inject constructor(
 
     fun stop() {
         active = false
-        scope.cancel()
+        _isListening.value = false
+        listeningJob?.cancel()
+        listeningJob = null
         handler.removeCallbacksAndMessages(null)
         destroyRecognizer()
         Timber.i("WakeWordDetector: stopped")
@@ -107,6 +117,7 @@ class WakeWordDetector @Inject constructor(
             PackageManager.PERMISSION_GRANTED
         ) {
             active = false
+            _isListening.value = false
             return
         }
 
@@ -147,6 +158,7 @@ class WakeWordDetector @Inject constructor(
 
         try {
             sr.startListening(recognitionIntent())
+            _isListening.value = true
         } catch (e: Exception) {
             Timber.w(e, "Wake word recognition failed to start")
             restartRecognition(delayMs = RESTART_DELAY_MS)
@@ -165,6 +177,7 @@ class WakeWordDetector @Inject constructor(
 
     private fun stopRecognition() {
         active = false
+        _isListening.value = false
         handler.removeCallbacksAndMessages(null)
         destroyRecognizer()
     }

@@ -34,6 +34,7 @@ import com.copilot.android.ui.theme.AndroidCopilotTheme
 import com.copilot.android.overlay.ui.OverlayRoot
 import com.copilot.android.overlay.ui.OverlayViewModel
 import com.copilot.android.voice.VoiceInputManager
+import com.copilot.android.voice.WakeWordDetector
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -63,6 +64,7 @@ class OverlayManager @Inject constructor(
     private val preferences: CopilotPreferences,
     private val agentRunner: AgentRunner,
     private val voiceInputManager: VoiceInputManager,
+    private val wakeWordDetector: WakeWordDetector,
     private val ttsManager: TtsManager,
 ) : LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
 
@@ -85,7 +87,7 @@ class OverlayManager @Inject constructor(
 
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T =
-            OverlayViewModel(agentRunner, voiceInputManager, ttsManager, preferences) as T
+            OverlayViewModel(agentRunner, voiceInputManager, wakeWordDetector, ttsManager, preferences) as T
     }
 
     // -----------------------------------------------------------------------

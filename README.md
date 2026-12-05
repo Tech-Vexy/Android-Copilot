@@ -8,12 +8,10 @@ interaction, and tools for common device actions.
 - Floating assistant bubble and chat interface.
 - Voice input via Android `SpeechRecognizer` and text-to-speech responses;
   Gemini Live sessions are not enabled.
-- Hybrid Gemini inference: prefers on-device Gemini Nano when available and can
-  fall back to cloud inference. Web search and URL reading use cloud tools.
-- Model routing uses Gemini 4 Neon for streamed chat, Gemini 3.8 Flash for
-  one-shot and grounded requests, and Gemini 4 Hydrogen for screen interaction
-  and screenshot interpretation through the app's existing accessibility tools
-  and their confirmation safeguards.
+- All assistant inference uses Gemini 4 Hydrogen in the cloud, including
+  streamed chat, one-shot responses, grounded search, and screen interaction.
+  Screen interaction and screenshot interpretation use the app's existing
+  accessibility tools and their confirmation safeguards.
 - Device actions such as launching apps, interacting with the focused text field,
   controlling supported settings, and managing notifications.
 - Contact, call, SMS, and media actions where supported and permitted.
@@ -64,7 +62,7 @@ sensitive apps and apps you add to the protected list. It also excludes
 notifications from protected apps and redacts detected one-time verification
 codes. Screens marked secure by Android are not captured or inspected.
 
-Inference may use a cloud Gemini model when on-device inference is unavailable;
+Assistant prompts and screenshots may be sent to Gemini 4 Hydrogen in the cloud;
 web search and URL reading use cloud services. Avoid sending credentials or
 other sensitive information to the assistant.
 
