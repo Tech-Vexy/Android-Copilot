@@ -38,6 +38,8 @@ class OverlayViewModelTest {
     private lateinit var pendingActionsFlow: MutableStateFlow<List<PendingAction>>
     private lateinit var transcriptFlow: MutableSharedFlow<String>
     private lateinit var listeningFlow: MutableStateFlow<Boolean>
+    private lateinit var speakingFlow: MutableStateFlow<Boolean>
+    private lateinit var busyFlow: MutableStateFlow<Boolean>
     private lateinit var agentRunner: AgentRunner
     private lateinit var voiceInputManager: VoiceInputManager
     private lateinit var ttsManager: TtsManager
@@ -51,6 +53,8 @@ class OverlayViewModelTest {
         pendingActionsFlow = MutableStateFlow(emptyList())
         transcriptFlow = MutableSharedFlow(extraBufferCapacity = 4)
         listeningFlow = MutableStateFlow(false)
+        speakingFlow = MutableStateFlow(false)
+        busyFlow = MutableStateFlow(false)
 
         agentRunner = mockk(relaxed = true) {
             every { conversationHistory } returns historyFlow
@@ -61,6 +65,8 @@ class OverlayViewModelTest {
             every { isListening } returns listeningFlow
         }
         ttsManager = mockk(relaxed = true)
+        every { ttsManager.isSpeaking } returns speakingFlow
+        every { ttsManager.isBusy } returns busyFlow
         preferences = mockk {
             every { overlayIdleTimeoutSec } returns flowOf(30)
         }
@@ -97,6 +103,8 @@ class OverlayViewModelTest {
         assertEquals(InferenceSource.ON_DEVICE, viewModel.inferenceSource.value)
         assertFalse(viewModel.isSending.value)
         verify { ttsManager.speakIfAuto("Hi there") }
+        verify { voiceInputManager.setAssistantActive(true) }
+        verify { voiceInputManager.setAssistantActive(false) }
     }
 
     @Test
@@ -156,6 +164,23 @@ class OverlayViewModelTest {
 
         verify { voiceInputManager.stopListening() }
         assertFalse(viewModel.isExpanded.value)
+    }
+
+    @Test
+    fun `voice button interrupts speech before starting microphone capture`() = runTest {
+        busyFlow.value = true
+
+        viewModel.toggleMic()
+
+        verify { ttsManager.stop() }
+        verify { voiceInputManager.startListening() }
+    }
+
+    @Test
+    fun `speaking state is exposed for the floating voice control`() {
+        speakingFlow.value = true
+
+        assertTrue(viewModel.isSpeaking.value)
     }
 
     @Test

@@ -2,7 +2,6 @@ package com.copilot.android.overlay
 
 import android.content.Context
 import android.graphics.PixelFormat
-import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
 import android.view.Gravity
@@ -191,7 +190,7 @@ class OverlayManager @Inject constructor(
     }
 
     /**
-     * Toggles focusability so the expanded chat panel can receive soft keyboard input
+     * Toggles focusability so the expanded decision sheet can receive soft keyboard input
      * while the collapsed FAB lets touches and keys pass through to underlying apps.
      */
     private fun updateFocusability(expanded: Boolean) {
@@ -200,17 +199,9 @@ class OverlayManager @Inject constructor(
             params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
             @Suppress("DEPRECATION")
             params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-            // Glassmorphism: blur whatever is behind the panel (Android 12+).
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                params.flags = params.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-                params.blurBehindRadius = BLUR_BEHIND_RADIUS
-            }
         } else {
             params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
             params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL.inv()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                params.flags = params.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
-            }
         }
         composeView?.let { view ->
             if (isAttached) {
@@ -310,8 +301,4 @@ class OverlayManager @Inject constructor(
         params.y = targetY.coerceIn(0, maxY)
     }
 
-    private companion object {
-        /** Backdrop blur radius for the expanded glass panel (API 31+). */
-        const val BLUR_BEHIND_RADIUS = 48
-    }
 }

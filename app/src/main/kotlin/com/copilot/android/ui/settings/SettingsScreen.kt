@@ -1,7 +1,9 @@
 package com.copilot.android.ui.settings
 
+import android.content.ComponentName
 import android.content.Intent
 import android.provider.Settings
+import android.service.voice.VoiceInteractionManager
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -24,6 +26,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.copilot.android.core.security.SensitiveAppGuard
 import com.copilot.android.service.CopilotAccessibilityService
 import com.copilot.android.service.CopilotNotificationListenerService
+import com.copilot.android.service.CopilotVoiceInteractionService
 import com.copilot.android.voice.WakeWordDetector
 import com.copilot.android.ui.theme.glassBackground
 
@@ -37,7 +40,7 @@ fun SettingsScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val wakeWordEnabled by viewModel.wakeWordEnabled.collectAsState(initial = false)
     val ttsEnabled by viewModel.ttsEnabled.collectAsState(initial = true)
-    val ttsAuto by viewModel.ttsAuto.collectAsState(initial = false)
+    val ttsAuto by viewModel.ttsAuto.collectAsState(initial = true)
     val overlayLocked by viewModel.overlayLocked.collectAsState(initial = false)
     val idleTimeoutSec by viewModel.overlayIdleTimeoutSec.collectAsState(initial = 30)
     val theme by viewModel.theme.collectAsState(initial = "system")
@@ -48,6 +51,11 @@ fun SettingsScreen(
         mutableStateOf(CopilotNotificationListenerService.isPermissionGranted(context))
     }
     var isOverlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    var isAssistantDefault by remember { mutableStateOf(isCopilotAssistant(context)) }
+
+    fun refreshAssistantState() {
+        isAssistantDefault = isCopilotAssistant(context)
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -55,6 +63,7 @@ fun SettingsScreen(
                 isAccessibilityGranted = CopilotAccessibilityService.isConnected
                 isNotificationGranted = CopilotNotificationListenerService.isPermissionGranted(context)
                 isOverlayGranted = Settings.canDrawOverlays(context)
+                refreshAssistantState()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -120,6 +129,16 @@ fun SettingsScreen(
                             android.net.Uri.parse("package:${context.packageName}")
                         )
                         context.startActivity(intent)
+                    }
+                )
+            }
+            item {
+                PermissionRow(
+                    icon = Icons.Outlined.SupportAgent,
+                    title = "Default Assistant",
+                    isGranted = isAssistantDefault,
+                    onFix = {
+                        context.startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
                     }
                 )
             }
@@ -403,4 +422,10 @@ private fun SwitchSettingRow(
         },
         modifier = Modifier.clickable(enabled = enabled) { onToggle(!checked) },
     )
+}
+
+private fun isCopilotAssistant(context: android.content.Context): Boolean {
+    val manager = context.getSystemService(VoiceInteractionManager::class.java) ?: return false
+    val active = manager.activeService ?: return false
+    return active.packageName == context.packageName
 }

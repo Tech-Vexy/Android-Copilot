@@ -28,16 +28,16 @@ import javax.inject.Singleton
 /**
  * Hybrid inference implementation using Firebase AI Logic.
  *
- * Streamed chat prefers on-device Gemini Nano and falls back to Gemini 4 Neon.
+ * Streamed chat uses Gemini 3.8 Flash with tool support for low-latency replies.
  * One-shot and grounded requests use Gemini 3.8 Flash; screen interaction uses
  * Gemini 4 Hydrogen through the app's prompt-driven accessibility action flow.
  *
  * This does not enable a separate Gemini Live session or Firebase's native
  * Computer Use tool.
  *
- * Routing is controlled by [OnDeviceConfig] with [InferenceMode.PREFER_ON_DEVICE];
- * each [com.google.firebase.ai.type.GenerateContentResponse] reports which
- * backend actually served it via `inferenceSource`.
+ * One-shot generation prefers on-device inference, while regular streaming
+ * chat uses the cloud Flash model to avoid slow first-token latency. Each
+ * response reports its backend via `inferenceSource`.
  */
 @Singleton
 class HybridInferenceEngine @Inject constructor() : InferenceEngine {
@@ -51,8 +51,7 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
 
     private val chatModel by lazy {
         firebaseAI.generativeModel(
-            modelName = CHAT_MODEL_NAME,
-            onDeviceConfig = OnDeviceConfig(InferenceMode.PREFER_ON_DEVICE),
+            modelName = FAST_MODEL_NAME,
             tools = listOf(agentTool),
         )
     }
@@ -206,7 +205,6 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
     }
 
     private companion object {
-        const val CHAT_MODEL_NAME = "gemini-4-neon"
         const val FAST_MODEL_NAME = "gemini-3.8-flash"
         const val COMPUTER_USE_MODEL_NAME = "gemini-4-hydrogen"
 

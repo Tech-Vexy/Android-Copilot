@@ -63,6 +63,7 @@ class OverlayViewModel(
 
     private val _isListening = MutableStateFlow(false)
     val isListening: StateFlow<Boolean> = _isListening.asStateFlow()
+    val isSpeaking: StateFlow<Boolean> = ttsManager.isSpeaking
 
     /**
      * Live partial transcription text to show in the input field while the user
@@ -108,6 +109,8 @@ class OverlayViewModel(
         if (trimmed.isEmpty() || _isSending.value) return
 
         _isSending.value = true
+        voiceInputManager.setAssistantActive(true)
+        if (ttsManager.isBusy.value) ttsManager.stop()
         _errorMessage.value = null
         _planProgress.value = null
         _inFlightUserMessage.value = ChatMessage(text = trimmed, fromUser = true)
@@ -120,6 +123,7 @@ class OverlayViewModel(
                 _inFlightUserMessage.value = null
                 _streamingAgentMessage.value = null
                 _isSending.value = false
+                voiceInputManager.setAssistantActive(false)
             }
         }
     }
@@ -127,6 +131,7 @@ class OverlayViewModel(
     fun confirmAction(actionId: String) {
         if (_isSending.value) return
         _isSending.value = true
+        voiceInputManager.setAssistantActive(true)
         viewModelScope.launch {
             try {
                 collectAgentEvents(agentRunner.confirmAction(actionId))
@@ -134,6 +139,7 @@ class OverlayViewModel(
                 _inFlightUserMessage.value = null
                 _streamingAgentMessage.value = null
                 _isSending.value = false
+                voiceInputManager.setAssistantActive(false)
             }
         }
     }
@@ -141,6 +147,7 @@ class OverlayViewModel(
     fun selectChoice(choiceId: String, optionId: String) {
         if (_isSending.value) return
         _isSending.value = true
+        voiceInputManager.setAssistantActive(true)
         viewModelScope.launch {
             try {
                 collectAgentEvents(agentRunner.selectChoice(choiceId, optionId))
@@ -148,6 +155,7 @@ class OverlayViewModel(
                 _inFlightUserMessage.value = null
                 _streamingAgentMessage.value = null
                 _isSending.value = false
+                voiceInputManager.setAssistantActive(false)
             }
         }
     }
@@ -178,9 +186,11 @@ class OverlayViewModel(
     }
 
     fun toggleMic() {
+        if (_isSending.value) return
         if (_isListening.value) {
             voiceInputManager.stopListening()
         } else {
+            if (ttsManager.isBusy.value) ttsManager.stop()
             voiceInputManager.startListening()
         }
     }

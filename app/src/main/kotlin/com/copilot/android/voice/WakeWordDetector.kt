@@ -10,6 +10,7 @@ import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import com.copilot.android.core.tts.TtsManager
 import com.copilot.android.data.prefs.CopilotPreferences
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -32,8 +33,7 @@ import javax.inject.Singleton
  * the device and no extra model dependency is required. When the phrase is
  * heard the detector releases the microphone and delegates to
  * [VoiceInputManager.startListening] for the actual command; when voice
- * capture ends, detection resumes automatically (driven by the combined
- * `wakeWordEnabled && !isListening` state).
+ * capture and agent speech finish, detection resumes automatically.
  *
  * Trade-off vs. a dedicated hotword engine (Porcupine/ML Kit): SpeechRecognizer
  * restarts cost a few hundred ms of latency and keep the recognizer warm, so
@@ -45,6 +45,7 @@ class WakeWordDetector @Inject constructor(
     @ApplicationContext private val context: Context,
     private val voiceInputManager: VoiceInputManager,
     private val preferences: CopilotPreferences,
+    private val ttsManager: TtsManager,
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -69,7 +70,11 @@ class WakeWordDetector @Inject constructor(
             combine(
                 preferences.isWakeWordEnabled,
                 voiceInputManager.isListening,
-            ) { enabled, listening -> enabled && !listening }
+                voiceInputManager.isAssistantActive,
+                ttsManager.isBusy,
+            ) { enabled, listening, assistantActive, ttsBusy ->
+                enabled && !listening && !assistantActive && !ttsBusy
+            }
                 .distinctUntilChanged()
                 .collect { shouldListen ->
                     if (shouldListen) {

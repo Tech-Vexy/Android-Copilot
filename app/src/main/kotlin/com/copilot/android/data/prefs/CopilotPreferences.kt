@@ -43,9 +43,9 @@ class CopilotPreferences @Inject constructor(
     // Flows
     // -----------------------------------------------------------------------
     val isOnboardingComplete: Flow<Boolean> = store.data.map { it[Keys.ONBOARDING_COMPLETE] ?: false }
-    val isWakeWordEnabled: Flow<Boolean> = store.data.map { it[Keys.WAKE_WORD_ENABLED] ?: false }
+    val isWakeWordEnabled: Flow<Boolean> = store.data.map { it[Keys.WAKE_WORD_ENABLED] ?: true }
     val isTtsEnabled: Flow<Boolean> = store.data.map { it[Keys.TTS_ENABLED] ?: true }
-    val isTtsAuto: Flow<Boolean> = store.data.map { it[Keys.TTS_AUTO] ?: false }
+    val isTtsAuto: Flow<Boolean> = store.data.map { it[Keys.TTS_AUTO] ?: true }
     val isOverlayLocked: Flow<Boolean> = store.data.map { it[Keys.OVERLAY_LOCKED] ?: false }
     val overlayIdleTimeoutSec: Flow<Int> = store.data.map { it[Keys.OVERLAY_IDLE_TIMEOUT_SEC] ?: 30 }
     val theme: Flow<String> = store.data.map { it[Keys.THEME] ?: "system" }

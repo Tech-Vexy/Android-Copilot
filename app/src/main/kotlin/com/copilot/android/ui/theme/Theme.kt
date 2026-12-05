@@ -15,50 +15,60 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
-// Android Robot-inspired brand palette
-private val CopilotGreen = Color(0xFF168A55)
-private val CopilotGreenDark = Color(0xFF79D6A0)
-private val CopilotBlue = Color(0xFF1A73E8)
-private val CopilotBlueDark = Color(0xFF82B4FF)
-private val CopilotSurface = Color(0xFFF6FAF7)
-private val CopilotSurfaceDark = Color(0xFF141B16)
+// Aurora palette — deep indigo brand with violet/cyan accents
+private val Indigo = Color(0xFF4F46E5)
+private val IndigoDark = Color(0xFFA5B4FC)
+private val Violet = Color(0xFF7C3AED)
+private val VioletDark = Color(0xFFC4B5FD)
+private val Cyan = Color(0xFF0891B2)
+private val CyanDark = Color(0xFF67E8F9)
+private val SurfaceLight = Color(0xFFF7F7FC)
+private val SurfaceDark = Color(0xFF0D0F1C)
 
 private val LightColorScheme = lightColorScheme(
-    primary = CopilotGreen,
+    primary = Indigo,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFC9F2D9),
-    onPrimaryContainer = Color(0xFF062D1B),
-    secondary = Color(0xFF4A5F53),
+    primaryContainer = Color(0xFFE0E7FF),
+    onPrimaryContainer = Color(0xFF1E1B4B),
+    secondary = Violet,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFDCE9DF),
-    onSecondaryContainer = Color(0xFF14251B),
-    tertiary = CopilotBlue,
+    secondaryContainer = Color(0xFFEDE9FE),
+    onSecondaryContainer = Color(0xFF2E1065),
+    tertiary = Cyan,
     onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFD7E6FF),
-    onTertiaryContainer = Color(0xFF112B53),
-    error = Color(0xFFD32F2F),
-    surface = CopilotSurface,
-    onSurface = Color(0xFF1C1B1F),
-    background = CopilotSurface,
+    tertiaryContainer = Color(0xFFCFFAFE),
+    onTertiaryContainer = Color(0xFF083344),
+    error = Color(0xFFDC2626),
+    surface = SurfaceLight,
+    onSurface = Color(0xFF1B1E2E),
+    surfaceVariant = Color(0xFFE8E9F5),
+    onSurfaceVariant = Color(0xFF44475F),
+    outline = Color(0xFF8B8FA8),
+    outlineVariant = Color(0xFFD5D7E8),
+    background = SurfaceLight,
 )
 
 private val DarkColorScheme = darkColorScheme(
-    primary = CopilotGreenDark,
-    onPrimary = Color(0xFF003823),
-    primaryContainer = Color(0xFF145333),
-    onPrimaryContainer = Color(0xFFC9F2D9),
-    secondary = Color(0xFFB9CBBE),
-    onSecondary = Color(0xFF24352A),
-    secondaryContainer = Color(0xFF35483A),
-    onSecondaryContainer = Color(0xFFDCE9DF),
-    tertiary = CopilotBlueDark,
-    onTertiary = Color(0xFF092C5F),
-    tertiaryContainer = Color(0xFF17447C),
-    onTertiaryContainer = Color(0xFFD7E6FF),
-    error = Color(0xFFEF9A9A),
-    surface = CopilotSurfaceDark,
-    onSurface = Color(0xFFE2E9E3),
-    background = CopilotSurfaceDark,
+    primary = IndigoDark,
+    onPrimary = Color(0xFF1E1B4B),
+    primaryContainer = Color(0xFF312E81),
+    onPrimaryContainer = Color(0xFFE0E7FF),
+    secondary = VioletDark,
+    onSecondary = Color(0xFF2E1065),
+    secondaryContainer = Color(0xFF4C1D95),
+    onSecondaryContainer = Color(0xFFEDE9FE),
+    tertiary = CyanDark,
+    onTertiary = Color(0xFF083344),
+    tertiaryContainer = Color(0xFF155E75),
+    onTertiaryContainer = Color(0xFFCFFAFE),
+    error = Color(0xFFFCA5A5),
+    surface = SurfaceDark,
+    onSurface = Color(0xFFE6E8F5),
+    surfaceVariant = Color(0xFF1C2033),
+    onSurfaceVariant = Color(0xFFB9BDCF),
+    outline = Color(0xFF5C6079),
+    outlineVariant = Color(0xFF2A2E45),
+    background = SurfaceDark,
 )
 
 @Composable

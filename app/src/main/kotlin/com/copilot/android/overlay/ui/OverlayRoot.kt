@@ -44,11 +44,9 @@ import kotlinx.coroutines.delay
 /**
  * Root Compose entry point for the overlay.
  *
- * Voice-first, human-in-the-loop design: a collapsed pill that expands into a
- * slim bottom sheet (Gemini Live style). The sheet shows live status, the
- * latest agent reply, and any pending confirmations/choices — the rest of the
- * screen stays visible and interactive. There is intentionally no chat
- * history: Copilot is an agent, not a chatbot.
+ * Voice-first, human-in-the-loop design: a floating voice control stays
+ * collapsed during normal conversations and expands only for pending
+ * confirmations or choices. There is intentionally no chat history.
  *
  * @param onDrag called with (dx, dy) to let [com.copilot.android.overlay.OverlayManager] move the window.
  * @param onExpandedChanged notifies the manager to toggle focusability for IME input.
@@ -65,6 +63,7 @@ fun OverlayRoot(
     val pendingChoices by viewModel.pendingChoices.collectAsState()
     val planProgress by viewModel.planProgress.collectAsState()
     val isListening by viewModel.isListening.collectAsState()
+    val isSpeaking by viewModel.isSpeaking.collectAsState()
     val isSending by viewModel.isSending.collectAsState()
     val errorMessage by viewModel.errorMessage.collectAsState()
     val inferenceSource by viewModel.inferenceSource.collectAsState()
@@ -80,11 +79,13 @@ fun OverlayRoot(
         onExpandedChanged(isExpanded)
     }
 
-    // Auto-open the sheet when the agent is working or needs a decision, so
-    // wake-word and voice-initiated flows are visible without a manual tap.
-    LaunchedEffect(isSending, pendingActions.isNotEmpty(), pendingChoices.isNotEmpty()) {
-        if (isSending || pendingActions.isNotEmpty() || pendingChoices.isNotEmpty()) {
+    // Keep ordinary voice conversations on the floating control; only open
+    // the sheet when an explicit user decision is required.
+    LaunchedEffect(pendingActions.isNotEmpty(), pendingChoices.isNotEmpty()) {
+        if (pendingActions.isNotEmpty() || pendingChoices.isNotEmpty()) {
             viewModel.expand()
+        } else {
+            viewModel.collapse()
         }
     }
 
@@ -121,14 +122,11 @@ fun OverlayRoot(
         if (!isExpanded) {
             CollapsedPill(
                 isListening = isListening,
+                isSpeaking = isSpeaking,
+                isSending = isSending,
                 pendingCount = pendingActions.size + pendingChoices.size,
                 onDrag = onDrag,
-                onTap = {
-                    viewModel.expand()
-                    // Voice-first: start listening on tap, but don't interrupt
-                    // an in-progress wake-word capture.
-                    if (!isListening) viewModel.toggleMic()
-                },
+                onTap = viewModel::toggleMic,
             )
         }
     }
@@ -137,6 +135,8 @@ fun OverlayRoot(
 @Composable
 private fun CollapsedPill(
     isListening: Boolean,
+    isSpeaking: Boolean,
+    isSending: Boolean,
     pendingCount: Int,
     onDrag: (dx: Float, dy: Float) -> Unit,
     onTap: () -> Unit,
@@ -144,7 +144,14 @@ private fun CollapsedPill(
     val pillColor = when {
         pendingCount > 0 -> MaterialTheme.colorScheme.error
         isListening -> MaterialTheme.colorScheme.tertiary
+        isSpeaking -> MaterialTheme.colorScheme.secondary
+        isSending -> MaterialTheme.colorScheme.surfaceVariant
         else -> MaterialTheme.colorScheme.primary
+    }
+    val contentColor = if (isSending) {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        Color.White
     }
 
     FloatingActionButton(
@@ -152,7 +159,12 @@ private fun CollapsedPill(
         modifier = Modifier
             .size(56.dp)
             .semantics {
-                contentDescription = if (isListening) "Stop voice chat" else "Start voice chat"
+                contentDescription = when {
+                    isListening -> "Stop voice command"
+                    isSpeaking -> "Copilot is speaking"
+                    isSending -> "Copilot is thinking"
+                    else -> "Start voice command"
+                }
             }
             .pointerInput(Unit) {
                 detectDragGestures { _, dragAmount ->
@@ -160,12 +172,18 @@ private fun CollapsedPill(
                 }
             },
         containerColor = pillColor,
-        contentColor = Color.White,
+        contentColor = contentColor,
         shape = CircleShape,
         elevation = FloatingActionButtonDefaults.elevation(8.dp),
     ) {
-        if (isListening) {
-            WaveformAnimation(Modifier.size(28.dp))
+        if (isListening || isSpeaking) {
+            WaveformAnimation(Modifier.size(28.dp), color = contentColor)
+        } else if (isSending) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(24.dp),
+                color = contentColor,
+                strokeWidth = 2.dp,
+            )
         } else {
             Surface(
                 modifier = Modifier.size(40.dp),
