@@ -157,10 +157,75 @@ class ShellTools @Inject constructor(
         }
     }
 
+    /** Reads a Settings.Secure/System/Global value via `settings get`. Read-only. */
+    fun getSystemSetting(namespace: String?, key: String?): ActionResult {
+        unavailable()?.let { return it }
+        val ns = namespace?.trim()?.lowercase()
+            ?.takeIf { it in SETTINGS_NAMESPACES }
+            ?: return ActionResult.Failure("Namespace must be system, secure or global")
+        val k = key?.trim()?.takeIf { it.matches(SETTING_KEY_REGEX) }
+            ?: return ActionResult.Failure("Missing or invalid setting key")
+        val out = shizuku.exec("settings get $ns $k")
+            ?: return ActionResult.Failure("Shizuku command failed")
+        return ActionResult.Success("$ns/$k = ${out.trim().ifBlank { "(unset)" }}")
+    }
+
+    /**
+     * Writes a Settings value via `settings put`. CONFIRM tier — values are
+     * restricted to a conservative character set to keep the command safe.
+     */
+    fun putSystemSetting(namespace: String?, key: String?, value: String?): ActionResult {
+        unavailable()?.let { return it }
+        val ns = namespace?.trim()?.lowercase()
+            ?.takeIf { it in SETTINGS_NAMESPACES }
+            ?: return ActionResult.Failure("Namespace must be system, secure or global")
+        val k = key?.trim()?.takeIf { it.matches(SETTING_KEY_REGEX) }
+            ?: return ActionResult.Failure("Missing or invalid setting key")
+        val v = value?.trim()?.takeIf { it.matches(SETTING_VALUE_REGEX) }
+            ?: return ActionResult.Failure("Missing or unsafe setting value")
+        val out = shizuku.exec("settings put $ns $k \"$v\"")
+            ?: return ActionResult.Failure("Shizuku command failed")
+        return if (out.contains("error", ignoreCase = true)) {
+            ActionResult.Failure("settings put failed: ${out.take(200)}")
+        } else {
+            ActionResult.Success("Set $ns/$k = $v")
+        }
+    }
+
+    /** Reads an app's standby bucket via `am get-standby-bucket`. */
+    fun getAppStandbyBucket(packageName: String?): ActionResult {
+        unavailable()?.let { return it }
+        val pkg = packageName?.trim()?.takeIf { it.matches(PACKAGE_REGEX) }
+            ?: return ActionResult.Failure("Missing or invalid package name")
+        val out = shizuku.exec("am get-standby-bucket $pkg")
+            ?: return ActionResult.Failure("Shizuku command failed")
+        return ActionResult.Success("$pkg standby bucket: ${out.trim()}")
+    }
+
+    /** Sets an app's standby bucket (10=active … 50=restricted). CONFIRM tier. */
+    fun setAppStandbyBucket(packageName: String?, bucket: Int?): ActionResult {
+        unavailable()?.let { return it }
+        val pkg = packageName?.trim()?.takeIf { it.matches(PACKAGE_REGEX) }
+            ?: return ActionResult.Failure("Missing or invalid package name")
+        val b = bucket?.takeIf { it in STANDBY_BUCKETS }
+            ?: return ActionResult.Failure("Bucket must be one of: ${STANDBY_BUCKETS.joinToString()}")
+        val out = shizuku.exec("am set-standby-bucket $pkg $b")
+            ?: return ActionResult.Failure("Shizuku command failed")
+        return if (out.contains("error", ignoreCase = true)) {
+            ActionResult.Failure("set-standby-bucket failed: ${out.take(200)}")
+        } else {
+            ActionResult.Success("Set $pkg standby bucket to $b")
+        }
+    }
+
     private companion object {
         val PROP_KEY_REGEX = Regex("[a-zA-Z0-9._\\-]{1,80}")
         val PACKAGE_REGEX = Regex("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+")
         val PERMISSION_REGEX = Regex("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+")
+        val SETTING_KEY_REGEX = Regex("[a-zA-Z0-9._\\-]{1,100}")
+        val SETTING_VALUE_REGEX = Regex("[A-Za-z0-9 ._:=,+@%\\-/]{1,120}")
+        val SETTINGS_NAMESPACES = setOf("system", "secure", "global")
+        val STANDBY_BUCKETS = listOf(10, 20, 30, 40, 45, 50)
         const val MAX_OPS_OUTPUT_CHARS = 6_000
         const val MAX_PACKAGE_NAMES = 30
     }

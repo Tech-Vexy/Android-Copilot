@@ -411,6 +411,33 @@ class DeviceActionExecutor @Inject constructor(
             shellTools?.revokeRuntimePermission(pkg, perm)
                 ?: ActionResult.Failure("Shizuku tools are not available")
         }
+        "getSystemSetting" -> {
+            val ns = args["namespace"] ?: "system"
+            val key = args["key"] ?: return ActionResult.Failure("Missing required arg: key")
+            shellTools?.getSystemSetting(ns, key)
+                ?: ActionResult.Failure("Shizuku tools are not available")
+        }
+        "putSystemSetting" -> {
+            val ns = args["namespace"] ?: "system"
+            val key = args["key"] ?: return ActionResult.Failure("Missing required arg: key")
+            val value = args["value"] ?: return ActionResult.Failure("Missing required arg: value")
+            shellTools?.putSystemSetting(ns, key, value)
+                ?: ActionResult.Failure("Shizuku tools are not available")
+        }
+        "getAppStandbyBucket" -> {
+            val pkg = args["packageName"] ?: args["appName"]
+                ?: return ActionResult.Failure("Missing required arg: packageName")
+            shellTools?.getAppStandbyBucket(pkg)
+                ?: ActionResult.Failure("Shizuku tools are not available")
+        }
+        "setAppStandbyBucket" -> {
+            val pkg = args["packageName"] ?: args["appName"]
+                ?: return ActionResult.Failure("Missing required arg: packageName")
+            val bucket = args["bucket"]?.toIntOrNull()
+                ?: return ActionResult.Failure("Missing required arg: bucket")
+            shellTools?.setAppStandbyBucket(pkg, bucket)
+                ?: ActionResult.Failure("Shizuku tools are not available")
+        }
 
         else -> ActionResult.Failure("Unknown tool: $tool")
     }
@@ -468,6 +495,10 @@ class DeviceActionExecutor @Inject constructor(
             put("getAppOps", RiskTier.SAFE)
             put("grantRuntimePermission", RiskTier.CONFIRM)
             put("revokeRuntimePermission", RiskTier.CONFIRM)
+            put("getSystemSetting", RiskTier.SAFE)
+            put("putSystemSetting", RiskTier.CONFIRM)
+            put("getAppStandbyBucket", RiskTier.SAFE)
+            put("setAppStandbyBucket", RiskTier.CONFIRM)
             put("undoLast", RiskTier.SAFE)
             put("describeScreen", RiskTier.SAFE)
             put("inspectScreen", RiskTier.SAFE)
