@@ -57,7 +57,7 @@ class ShellTools @Inject constructor(
             sections.forEach { (name, commands) ->
                 appendLine("--- $name ---")
                 commands.forEach { cmd ->
-                    shizuku.execToString("sh", "-c", cmd)?.let { append(it).append('\n') }
+                    shizuku.exec(cmd)?.let { append(it).append('\n') }
                         ?: append("(unavailable)\n")
                 }
             }
@@ -68,7 +68,7 @@ class ShellTools @Inject constructor(
     /** Lists third-party packages with their install state (pm dump subset). */
     fun listUserPackages(): ActionResult {
         unavailable()?.let { return it }
-        val out = shizuku.execToString("pm", "list", "packages", "-3")
+        val out = shizuku.exec("pm list packages -3")
             ?: return ActionResult.Failure("Shizuku command failed")
         val count = out.lines().count { it.startsWith("package:") }
         return ActionResult.Success("$count third-party packages installed")

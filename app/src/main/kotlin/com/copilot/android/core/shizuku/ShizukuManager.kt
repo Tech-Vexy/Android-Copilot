@@ -1,13 +1,16 @@
 package com.copilot.android.core.shizuku
 
-import android.content.pm.PackageManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.ServiceConnection
+import android.os.IBinder
+import com.copilot.android.BuildConfig
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import rikka.shizuku.Shizuku
 import timber.log.Timber
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -17,22 +20,40 @@ import javax.inject.Singleton
  * Shizuku runs a service with shell (uid 2000, ADB mode) or root privileges
  * and exposes a Binder API ordinary apps can use — no root required for the
  * ADB/wireless-debugging deployment. This manager owns the binder listeners,
- * the app-op permission handshake and a small typed shell executor used by
- * [com.copilot.android.agent.device.ShellTools].
+ * the app-op permission handshake and the [CopilotShellService] UserService
+ * binding used by [com.copilot.android.agent.device.ShellTools].
  *
- * States degrade gracefully: Shizuku absent, binder dead, or permission
- * denied all surface as [State.UNAVAILABLE]/[State.DENIED] and callers must
- * fall back to standard APIs.
+ * States degrade gracefully: Shizuku absent, binder dead, permission denied
+ * or service unbound all surface through [state] and callers must fall back
+ * to standard APIs.
  */
 @Singleton
-class ShizukuManager @Inject constructor() {
+class ShizukuManager @Inject constructor(
+    @ApplicationContext private val context: Context,
+) {
 
     enum class State { UNINITIALISED, STARTING, READY, DENIED, UNAVAILABLE }
 
     private val _state = MutableStateFlow(State.UNINITIALISED)
     val state: StateFlow<State> = _state.asStateFlow()
 
+    @Volatile
+    private var shellService: ICopilotShellService? = null
+
+    private var serviceArgs: Shizuku.UserServiceArgs? = null
     private var initialised = false
+
+    private val serviceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+            shellService = ICopilotShellService.Stub.asInterface(binder)
+            Timber.i("CopilotShellService bound")
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) {
+            shellService = null
+            Timber.w("CopilotShellService disconnected")
+        }
+    }
 
     /** Registers binder listeners. Idempotent; call once from Application.onCreate. */
     fun initialise() {
@@ -41,6 +62,9 @@ class ShizukuManager @Inject constructor() {
         try {
             Shizuku.addBinderReceivedListener { onBinderReceived() }
             Shizuku.addBinderDeadListener { onBinderDead() }
+            Shizuku.addRequestPermissionResultListener { requestCode, grantResult ->
+                if (requestCode == REQUEST_CODE) onBinderReceived()
+            }
             if (Shizuku.pingBinder()) onBinderReceived()
         } catch (e: Exception) {
             Timber.w(e, "Shizuku binder listeners unavailable")
@@ -52,66 +76,63 @@ class ShizukuManager @Inject constructor() {
         _state.value = State.STARTING
         when {
             !Shizuku.pingBinder() -> _state.value = State.UNAVAILABLE
-            Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED -> {
-                _state.value = State.READY
-                Timber.i("Shizuku ready (uid=%d)", Shizuku.getUid())
-            }
-            else -> {
+            Shizuku.checkSelfPermission() != android.content.pm.PackageManager.PERMISSION_GRANTED -> {
                 _state.value = State.DENIED
                 runCatching { Shizuku.requestPermission(REQUEST_CODE) }
                     .onFailure { Timber.w(it, "Shizuku permission request failed") }
+            }
+            else -> {
+                _state.value = State.READY
+                Timber.i("Shizuku ready (uid=%d)", runCatching { Shizuku.getUid() }.getOrDefault(-1))
+                bindShellService()
             }
         }
     }
 
     private fun onBinderDead() {
+        shellService = null
         _state.value = State.UNAVAILABLE
         Timber.i("Shizuku binder died")
     }
 
-    /** True when shell-level execution is currently possible. */
-    fun isReady(): Boolean = _state.value == State.READY
+    private fun bindShellService() {
+        try {
+            val args = Shizuku.UserServiceArgs(
+                ComponentName(context.packageName, CopilotShellService::class.java),
+            )
+                .daemon(false)
+                .processNameSuffix("copilot_shell")
+                .debuggable(BuildConfig.DEBUG)
+                .version(BuildConfig.VERSION_CODE)
+            serviceArgs = args
+            Shizuku.bindUserService(args, serviceConnection)
+        } catch (e: Exception) {
+            Timber.w(e, "Failed to bind CopilotShellService")
+        }
+    }
 
-    /** Shell UID when ready (2000 for ADB mode, 0 for root). */
-    fun shellUid(): Int? = if (isReady()) runCatching { Shizuku.getUid() }.getOrNull() else null
+    /** True when privileged execution is currently possible. */
+    fun isReady(): Boolean = _state.value == State.READY && shellService != null
+
+    /** Shell UID when the bridge is up (2000 ADB mode, 0 root). */
+    fun shellUid(): Int? =
+        if (_state.value == State.READY) runCatching { Shizuku.getUid() }.getOrNull() else null
 
     /**
-     * Runs [cmd] through `Shizuku.newProcess` as the shell/root user.
-     * Returns combined stdout, or null when Shizuku isn't ready or the process
-     * fails to start. Output is capped at [MAX_OUTPUT_CHARS].
+     * Executes [command] through [CopilotShellService] as the Shizuku user.
+     * Returns command output (bounded), or null when the bridge isn't ready.
      */
-    fun execToString(vararg cmd: String, timeoutMs: Long = 15_000): String? {
-        if (!isReady()) return null
+    fun exec(command: String): String? {
+        val service = shellService ?: return null
         return try {
-            val process = Shizuku.newProcess(cmd, null, null) ?: return null
-            val output = StringBuilder()
-            Thread {
-                BufferedReader(InputStreamReader(process.inputStream)).useLines { lines ->
-                    lines.forEach { line ->
-                        if (output.length < MAX_OUTPUT_CHARS) {
-                            output.append(line).append('\n')
-                        }
-                    }
-                }
-            }.apply { isDaemon = true; start() }
-            val finished = process.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
-            if (!finished) {
-                runCatching { process.destroy() }
-                return "(command timed out after ${timeoutMs}ms)"
-            }
-            process.errorStream.bufferedReader().use { err ->
-                val errText = err.readText().take(500)
-                if (errText.isNotBlank()) output.append("[stderr] ").append(errText)
-            }
-            output.toString().trim().ifBlank { "(no output, exit=${process.exitValue()})" }
+            service.exec(command)
         } catch (e: Exception) {
-            Timber.w(e, "Shizuku exec failed: %s", cmd.joinToString(" "))
+            Timber.w(e, "Shizuku exec failed")
             null
         }
     }
 
     private companion object {
         const val REQUEST_CODE = 1001
-        const val MAX_OUTPUT_CHARS = 8_000
     }
 }

@@ -197,6 +197,12 @@
             android:exported="true"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
+        <!-- Privileged shell service bound by Shizuku (shell/root UID) -->
+        <service
+            android:name=".core.shizuku.CopilotShellService"
+            android:exported="true"
+            android:permission="moe.shizuku.manager.permission.API_V23" />
+
         <!-- ======================================================
              BOOT RECEIVER (restart service on boot)
              ====================================================== -->
