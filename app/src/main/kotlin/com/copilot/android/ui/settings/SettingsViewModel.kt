@@ -22,6 +22,7 @@ class SettingsViewModel @Inject constructor(
     wakeWordDetector: WakeWordDetector,
 ) : ViewModel() {
     val wakeWordEnabled: Flow<Boolean> = preferences.isWakeWordEnabled
+    val liveVoiceEnabled: Flow<Boolean> = preferences.isLiveVoiceEnabled
     val ttsEnabled: Flow<Boolean> = preferences.isTtsEnabled
     val ttsAuto: Flow<Boolean> = preferences.isTtsAuto
     val ttsVoiceId: Flow<String> = preferences.ttsVoiceId
@@ -51,6 +52,7 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun setWakeWordEnabled(v: Boolean) = viewModelScope.launch { preferences.setWakeWordEnabled(v) }
+    fun setLiveVoiceEnabled(v: Boolean) = viewModelScope.launch { preferences.setLiveVoiceEnabled(v) }
     fun setTtsEnabled(v: Boolean) = viewModelScope.launch { preferences.setTtsEnabled(v) }
     fun setTtsAuto(v: Boolean) = viewModelScope.launch { preferences.setTtsAuto(v) }
     fun setTtsVoiceId(v: String) = viewModelScope.launch { preferences.setTtsVoiceId(v) }

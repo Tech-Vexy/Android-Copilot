@@ -38,6 +38,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val wakeWordEnabled by viewModel.wakeWordEnabled.collectAsState(initial = false)
+    val liveVoiceEnabled by viewModel.liveVoiceEnabled.collectAsState(initial = false)
     val ttsEnabled by viewModel.ttsEnabled.collectAsState(initial = true)
     val ttsAuto by viewModel.ttsAuto.collectAsState(initial = true)
     val ttsVoiceId by viewModel.ttsVoiceId.collectAsState(initial = "")
@@ -159,6 +160,16 @@ fun SettingsScreen(
                     checked = wakeWordEnabled && viewModel.wakeWordAvailable,
                     onToggle = viewModel::setWakeWordEnabled,
                     enabled = viewModel.wakeWordAvailable,
+                )
+            }
+            item {
+                SwitchSettingRow(
+                    icon = Icons.Outlined.GraphicEq,
+                    title = "Live Voice (Gemini)",
+                    subtitle = "Realtime voice conversation via the Gemini Live API. " +
+                        "Replaces on-device speech recognition and TTS when the mic is used.",
+                    checked = liveVoiceEnabled,
+                    onToggle = viewModel::setLiveVoiceEnabled,
                 )
             }
             item {

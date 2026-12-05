@@ -8,6 +8,7 @@ import com.copilot.android.core.PendingAction
 import com.copilot.android.core.RiskTier
 import com.copilot.android.core.tts.TtsManager
 import com.copilot.android.data.prefs.CopilotPreferences
+import com.copilot.android.voice.LiveVoiceManager
 import com.copilot.android.voice.VoiceInputManager
 import com.copilot.android.voice.WakeWordDetector
 import io.mockk.every
@@ -44,6 +45,7 @@ class OverlayViewModelTest {
     private lateinit var busyFlow: MutableStateFlow<Boolean>
     private lateinit var agentRunner: AgentRunner
     private lateinit var voiceInputManager: VoiceInputManager
+    private lateinit var liveVoiceManager: LiveVoiceManager
     private lateinit var wakeWordDetector: WakeWordDetector
     private lateinit var ttsManager: TtsManager
     private lateinit var preferences: CopilotPreferences
@@ -68,6 +70,12 @@ class OverlayViewModelTest {
             every { transcript } returns transcriptFlow
             every { isListening } returns listeningFlow
         }
+        liveVoiceManager = mockk(relaxed = true) {
+            every { isActive } returns MutableStateFlow(false)
+            every { isModelSpeaking } returns MutableStateFlow(false)
+            every { inputTranscript } returns MutableStateFlow("")
+            every { agentEvents } returns MutableSharedFlow(extraBufferCapacity = 4)
+        }
         wakeWordDetector = mockk {
             every { isListening } returns wakeWordListeningFlow
         }
@@ -77,11 +85,13 @@ class OverlayViewModelTest {
         every { ttsManager.spokenWords } returns MutableSharedFlow(extraBufferCapacity = 4)
         preferences = mockk {
             every { overlayIdleTimeoutSec } returns flowOf(30)
+            every { isLiveVoiceEnabled } returns flowOf(false)
         }
 
         viewModel = OverlayViewModel(
             agentRunner = agentRunner,
             voiceInputManager = voiceInputManager,
+            liveVoiceManager = liveVoiceManager,
             wakeWordDetector = wakeWordDetector,
             ttsManager = ttsManager,
             preferences = preferences,

@@ -10,6 +10,7 @@ import com.copilot.android.core.PendingAction
 import com.copilot.android.core.PendingChoice
 import com.copilot.android.core.tts.TtsManager
 import com.copilot.android.data.prefs.CopilotPreferences
+import com.copilot.android.voice.LiveVoiceManager
 import com.copilot.android.voice.VoiceInputManager
 import com.copilot.android.voice.WakeWordDetector
 import kotlinx.coroutines.flow.Flow
@@ -18,6 +19,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import timber.log.Timber
@@ -30,9 +33,10 @@ import timber.log.Timber
 class OverlayViewModel(
     private val agentRunner: AgentRunner,
     private val voiceInputManager: VoiceInputManager,
+    private val liveVoiceManager: LiveVoiceManager,
     private val wakeWordDetector: WakeWordDetector,
     private val ttsManager: TtsManager,
-    preferences: CopilotPreferences,
+    private val preferences: CopilotPreferences,
 ) : ViewModel() {
 
     private val _inFlightUserMessage = MutableStateFlow<ChatMessage?>(null)
@@ -64,13 +68,19 @@ class OverlayViewModel(
     val isExpanded: StateFlow<Boolean> = _isExpanded.asStateFlow()
 
     val isVoiceCaptureListening: StateFlow<Boolean> = voiceInputManager.isListening
+    val isLiveSessionActive: StateFlow<Boolean> = liveVoiceManager.isActive
     val isWakeWordListening: StateFlow<Boolean> = wakeWordDetector.isListening
     val isListening: StateFlow<Boolean> = combine(
         voiceInputManager.isListening,
         wakeWordDetector.isListening,
-    ) { voiceCapture, wakeWord -> voiceCapture || wakeWord }
+        liveVoiceManager.isActive,
+    ) { voiceCapture, wakeWord, liveActive -> voiceCapture || wakeWord || liveActive }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
-    val isSpeaking: StateFlow<Boolean> = ttsManager.isSpeaking
+    val isSpeaking: StateFlow<Boolean> = combine(
+        ttsManager.isSpeaking,
+        liveVoiceManager.isModelSpeaking,
+    ) { ttsSpeaking, liveSpeaking -> ttsSpeaking || liveSpeaking }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     /** Word currently being spoken by Phonon (word-timestamp driven). */
     private val _currentSpokenWord = MutableStateFlow<String?>(null)
@@ -78,10 +88,16 @@ class OverlayViewModel(
 
     /**
      * Live partial transcription text to show in the input field while the user
-     * is still speaking. Empty when not listening.
+     * is still speaking. Empty when not listening. Prefers the Live session's
+     * input transcription when a live voice session is active.
      */
-    val partialTranscript: StateFlow<String> = voiceInputManager.partialTranscript
-        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+    val partialTranscript: StateFlow<String> = combine(
+        voiceInputManager.partialTranscript,
+        liveVoiceManager.inputTranscript,
+        liveVoiceManager.isActive,
+    ) { voicePartial, liveInput, liveActive ->
+        if (liveActive) liveInput else voicePartial
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, "")
 
     private val _isSending = MutableStateFlow(false)
     val isSending: StateFlow<Boolean> = _isSending.asStateFlow()
@@ -103,6 +119,15 @@ class OverlayViewModel(
                 if (transcript.isNotBlank()) {
                     sendMessage(transcript)
                 }
+            }
+        }
+
+        // Delegated Live-voice tool calls → same event pipeline as typed input.
+        // TTS is suppressed inside collectAgentEvents while a live session is
+        // active because the Live model speaks the response itself.
+        viewModelScope.launch {
+            liveVoiceManager.agentEvents.collect { event ->
+                collectAgentEvents(flowOf(event))
             }
         }
 
@@ -135,6 +160,10 @@ class OverlayViewModel(
         _planProgress.value = null
         _inFlightUserMessage.value = ChatMessage(text = trimmed, fromUser = true)
         _streamingAgentMessage.value = ChatMessage(text = "", fromUser = false)
+
+        // A typed message takes over the microphone — end any live voice session
+        // first so the two capture paths never contend for the mic.
+        if (liveVoiceManager.isActive.value) liveVoiceManager.stopSession()
 
         viewModelScope.launch {
             try {
@@ -216,11 +245,19 @@ class OverlayViewModel(
 
     fun toggleMic() {
         if (_isSending.value) return
-        if (voiceInputManager.isListening.value) {
-            voiceInputManager.stopListening()
-        } else {
-            if (ttsManager.isBusy.value) ttsManager.stop()
-            voiceInputManager.startListening()
+        if (liveVoiceManager.isActive.value) {
+            liveVoiceManager.stopSession()
+            return
+        }
+        viewModelScope.launch {
+            if (preferences.isLiveVoiceEnabled.first()) {
+                liveVoiceManager.startSession()
+            } else if (voiceInputManager.isListening.value) {
+                voiceInputManager.stopListening()
+            } else {
+                if (ttsManager.isBusy.value) ttsManager.stop()
+                voiceInputManager.startListening()
+            }
         }
     }
 
@@ -241,11 +278,14 @@ class OverlayViewModel(
         events.collect { event ->
             when (event) {
                 is AgentEvent.Token -> {
-                    if (!speechStreamStarted) {
+                    // While a Live voice session is active the Live model speaks
+                    // the response itself — render tokens but skip local TTS.
+                    val liveActive = liveVoiceManager.isActive.value
+                    if (!speechStreamStarted && !liveActive) {
                         speechStreamStarted = true
                         ttsManager.beginSpeechStream()
                     }
-                    ttsManager.appendSpeechDelta(event.text)
+                    if (!liveActive) ttsManager.appendSpeechDelta(event.text)
                     val current = _streamingAgentMessage.value
                     _streamingAgentMessage.value = (current ?: ChatMessage(text = "", fromUser = false))
                         .let { it.copy(text = it.text + event.text) }
@@ -257,7 +297,7 @@ class OverlayViewModel(
                     if (event.fullText.isNotBlank()) {
                         if (speechStreamStarted) {
                             ttsManager.endSpeechStream(event.fullText)
-                        } else {
+                        } else if (!liveVoiceManager.isActive.value) {
                             ttsManager.speakIfAuto(event.fullText)
                         }
                     }
