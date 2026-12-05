@@ -206,7 +206,17 @@ class DeviceActionExecutor @Inject constructor(
         )
         "launchApp" -> (args["packageName"] ?: args["appName"])
             ?.takeIf { it.isNotBlank() }
-            ?.let { systemSettingsTools.launchApp(it) }
+            ?.let { target ->
+                // Reclaim memory first when the device is under pressure so the
+                // target app actually gets scheduled.
+                val reclaimNote = deviceInfoTools?.reclaimMemoryIfLow()
+                val result = systemSettingsTools.launchApp(target)
+                if (reclaimNote != null && result is ActionResult.Success) {
+                    ActionResult.Success("$reclaimNote\n${result.message}")
+                } else {
+                    result
+                }
+            }
             ?: ActionResult.Failure("Missing required arg: packageName")
         "startCopilotService" -> systemSettingsTools.setCopilotServiceRunning(true)
         "stopCopilotService" -> systemSettingsTools.setCopilotServiceRunning(false)
@@ -345,6 +355,7 @@ class DeviceActionExecutor @Inject constructor(
             deviceInfoTools?.diagnoseNetwork()
                 ?: ActionResult.Failure("Device info tools are not available")
         "getDevicePolicyStatus" -> deviceInfo(DeviceInfoTools::getDevicePolicyStatus)
+        "freeMemory" -> deviceInfo(DeviceInfoTools::freeMemory)
 
         else -> ActionResult.Failure("Unknown tool: $tool")
     }

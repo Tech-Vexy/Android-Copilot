@@ -182,6 +182,58 @@ class DeviceInfoTools @Inject constructor(
     }
 
     /**
+     * Memory pressure check used before launching apps: when available memory
+     * is below the system's low-memory threshold, cached background processes
+     * are killed via [ActivityManager.killBackgroundProcesses] (requires the
+     * KILL_BACKGROUND_PROCESSES permission, which is install-time granted).
+     *
+     * Returns a human-readable note when apps were closed, null when memory
+     * was already sufficient.
+     */
+    fun reclaimMemoryIfLow(): String? {
+        val info = ActivityManager.MemoryInfo()
+        activityManager.getMemoryInfo(info)
+        if (info.availMem > info.threshold) return null
+
+        val ownPackage = context.packageName
+        val cachedPackages = activityManager.runningAppProcesses
+            ?.filter {
+                it.importance >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED &&
+                    (it.pkgList ?: emptyArray()).none { pkg -> pkg == ownPackage }
+            }
+            ?.flatMap { it.pkgList?.toList() ?: emptyList() }
+            ?.filter { it != ownPackage }
+            ?.distinct()
+            ?: emptyList()
+
+        if (cachedPackages.isEmpty()) {
+            return "Memory low (${formatBytes(info.availMem)} free) but no cached apps to close"
+        }
+        cachedPackages.forEach { pkg ->
+            runCatching { activityManager.killBackgroundProcesses(pkg) }
+        }
+        Timber.i("Memory reclaim: killed %d cached packages", cachedPackages.size)
+        return "Low memory — closed ${cachedPackages.size} background apps"
+    }
+
+    /** Explicit memory cleanup tool: reports pressure and reclaims if needed. */
+    fun freeMemory(): ActionResult {
+        val before = ActivityManager.MemoryInfo()
+        activityManager.getMemoryInfo(before)
+        val note = reclaimMemoryIfLow()
+        val after = ActivityManager.MemoryInfo()
+        activityManager.getMemoryInfo(after)
+        return ActionResult.Success(
+            buildString {
+                append("Memory: ${formatBytes(before.availMem)} free of ${formatBytes(before.totalMem)}")
+                append(" (threshold ${formatBytes(before.threshold)})\n")
+                append(note ?: "Memory is sufficient — no apps closed")
+                append("\nAfter: ${formatBytes(after.availMem)} free")
+            },
+        )
+    }
+
+    /**
      * Reports this app's DevicePolicyManager privilege level — device owner,
      * profile owner, or plain device admin. Used by the agent to know which
      * privileged capabilities are actually reachable on this install.
@@ -331,6 +383,7 @@ class DeviceInfoTools @Inject constructor(
             "getNetworkStatus" to RiskTier.SAFE,
             "diagnoseNetwork" to RiskTier.SAFE,
             "getDevicePolicyStatus" to RiskTier.SAFE,
+            "freeMemory" to RiskTier.SAFE,
             "getStorageStatus" to RiskTier.SAFE,
             "getCurrentDateTime" to RiskTier.SAFE,
             "copyToClipboard" to RiskTier.SAFE,

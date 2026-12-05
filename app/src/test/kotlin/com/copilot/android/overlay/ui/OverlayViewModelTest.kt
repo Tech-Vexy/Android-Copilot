@@ -67,6 +67,7 @@ class OverlayViewModelTest {
         ttsManager = mockk(relaxed = true)
         every { ttsManager.isSpeaking } returns speakingFlow
         every { ttsManager.isBusy } returns busyFlow
+        every { ttsManager.spokenWords } returns MutableSharedFlow(extraBufferCapacity = 4)
         preferences = mockk {
             every { overlayIdleTimeoutSec } returns flowOf(30)
         }

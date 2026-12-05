@@ -86,10 +86,10 @@ class DeviceCapabilityRegistry @Inject constructor(
         ),
         CapabilityGroup(
             id = "device.info",
-            description = "Battery, network, storage, clock, clipboard diagnostics",
+            description = "Battery, network, storage, clock, clipboard, memory diagnostics",
             tools = setOf(
                 "getDeviceInfo", "getBatteryStatus", "getNetworkStatus",
-                "diagnoseNetwork", "getDevicePolicyStatus",
+                "diagnoseNetwork", "getDevicePolicyStatus", "freeMemory",
                 "getStorageStatus", "getCurrentDateTime", "getClipboardText",
                 "copyToClipboard",
             ),

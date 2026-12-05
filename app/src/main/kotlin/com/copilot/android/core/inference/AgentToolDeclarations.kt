@@ -115,6 +115,7 @@ object AgentToolDeclarations {
         fn("getNetworkStatus", "Get Wi-Fi/mobile connectivity status.", required = emptySet()),
         fn("diagnoseNetwork", "Run a deep network diagnostic: transports, DNS servers, captive portal, signal and DNS resolution timing.", required = emptySet()),
         fn("getDevicePolicyStatus", "Report whether Copilot is device owner, profile owner or a standard app.", required = emptySet()),
+        fn("freeMemory", "Report memory pressure and close cached background apps to free RAM.", required = emptySet()),
         fn("getStorageStatus", "Get internal storage usage.", required = emptySet()),
         fn("getCurrentDateTime", "Get the current date and time.", required = emptySet()),
         fn("copyToClipboard", "Copy text to the clipboard.",
