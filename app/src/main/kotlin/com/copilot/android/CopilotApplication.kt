@@ -64,7 +64,18 @@ class CopilotApplication : Application() {
             description = "Agent responses and action confirmations"
         }
 
-        manager.createNotificationChannels(listOf(serviceChannel, agentChannel))
+        // Action confirmations — needs heads-up prominence so risky actions
+        // are not missed when the overlay is collapsed.
+        val confirmationChannel = NotificationChannel(
+            CHANNEL_CONFIRMATIONS,
+            "Action Confirmations",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Requests to confirm or cancel sensitive Copilot actions"
+            setShowBadge(true)
+        }
+
+        manager.createNotificationChannels(listOf(serviceChannel, agentChannel, confirmationChannel))
     }
 
     private fun syncProtectedPackages() {
@@ -78,5 +89,6 @@ class CopilotApplication : Application() {
     companion object {
         const val CHANNEL_SERVICE = "copilot_service"
         const val CHANNEL_AGENT = "copilot_agent"
+        const val CHANNEL_CONFIRMATIONS = "copilot_confirmations"
     }
 }

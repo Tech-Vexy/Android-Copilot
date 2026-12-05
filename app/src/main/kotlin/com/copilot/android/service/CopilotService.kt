@@ -41,6 +41,9 @@ class CopilotService : Service() {
     @Inject
     lateinit var wakeWordDetector: WakeWordDetector
 
+    @Inject
+    lateinit var confirmationNotifier: ConfirmationNotifier
+
     override fun onCreate() {
         super.onCreate()
         Timber.i("CopilotService created")
@@ -48,6 +51,7 @@ class CopilotService : Service() {
         contextProvider.start()
         overlayManager.attach(windowToken = null)
         wakeWordDetector.start()
+        confirmationNotifier.start()
     }
 
     private fun startForegroundCompat() {
@@ -60,6 +64,7 @@ class CopilotService : Service() {
             ACTION_STOP -> {
                 overlayManager.detach()
                 wakeWordDetector.stop()
+                confirmationNotifier.stop()
                 contextProvider.stop()
                 stopSelf()
             }
@@ -74,6 +79,7 @@ class CopilotService : Service() {
     override fun onDestroy() {
         overlayManager.detach()
         wakeWordDetector.stop()
+        confirmationNotifier.stop()
         contextProvider.stop()
         super.onDestroy()
         Timber.i("CopilotService destroyed")

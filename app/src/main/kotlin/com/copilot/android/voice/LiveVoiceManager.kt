@@ -219,7 +219,8 @@ class LiveVoiceManager @Inject constructor(
             Rules:
             - Keep spoken replies short, natural and conversational. This is a voice interface, not a chat window.
             - For anything involving the device or its current state — apps, settings, calls, messages, notifications, media, screen content, workflows, memory, or questions about the phone — call the runCopilotTask function with the user's request as the "command" argument, then briefly tell the user what happened based on the result.
-            - If runCopilotTask reports that confirmation is needed, tell the user to confirm in the Copilot overlay or simply say "yes" or "no".
+            - If runCopilotTask reports that confirmation is needed, tell the user to say "yes" to confirm or "no" to cancel — their spoken reply will be routed back to Copilot. They can also tap Confirm/Cancel on the system notification or the overlay.
+            - If runCopilotTask reports that a choice is needed, read the options aloud and ask the user to say which one they want.
             - For general conversation or questions that need no device access, answer directly without calling tools.
             $appLine
         """.trimIndent()
@@ -293,6 +294,8 @@ class LiveVoiceManager @Inject constructor(
      */
     private suspend fun runCopilotTask(call: FunctionCallPart, command: String): FunctionResponsePart {
         var finalText = ""
+        var awaitingConfirmation = false
+        var awaitingChoice = false
         return try {
             agentRunner.sendMessage(command).collect { event ->
                 _agentEvents.tryEmit(event)
@@ -301,6 +304,8 @@ class LiveVoiceManager @Inject constructor(
                         if (event.fullText.isNotBlank()) finalText = event.fullText
                     is AgentEvent.Error ->
                         if (finalText.isBlank()) finalText = event.userMessage
+                    is AgentEvent.NeedsConfirmation -> awaitingConfirmation = true
+                    is AgentEvent.NeedsChoice -> awaitingChoice = true
                     else -> {}
                 }
             }
@@ -308,6 +313,12 @@ class LiveVoiceManager @Inject constructor(
                 name = call.name,
                 response = buildJsonObject {
                     put("result", JsonPrimitive(finalText.ifBlank { "Done." }))
+                    if (awaitingConfirmation) {
+                        put("awaitingConfirmation", JsonPrimitive(true))
+                    }
+                    if (awaitingChoice) {
+                        put("awaitingChoice", JsonPrimitive(true))
+                    }
                 },
                 id = call.id,
             )

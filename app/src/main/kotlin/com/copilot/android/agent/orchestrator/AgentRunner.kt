@@ -183,6 +183,25 @@ class AgentRunner @Inject constructor(
         }
 
         try {
+            // --- Pending-choice shortcut: spoken answers resolve disambiguation.
+            // e.g. "which contact?" → user says "mom" → matches an option label.
+            if (pendingChoicesById.size == 1) {
+                val (choiceId, choice) = pendingChoicesById.entries.first()
+                val text = userText.trim()
+                val match = choice.options.firstOrNull { opt ->
+                    opt.label.equals(text, ignoreCase = true) ||
+                        opt.label.contains(text, ignoreCase = true) ||
+                        text.contains(opt.label, ignoreCase = true) ||
+                        (opt.detail.isNotBlank() && opt.detail.contains(text, ignoreCase = true))
+                }
+                if (match != null) {
+                    Timber.i("Resolved pending choice %s via text match: %s", choiceId, match.id)
+                    persistExchange(userText, "", sid, includeAgent = false)
+                    selectChoiceInner(choiceId, match.id) { emit(it) }
+                    return@flow
+                }
+            }
+
             // --- Workflow trigger match: auto-offer saved workflows ---------
             val triggerMatch = workflowAgent.matchTrigger(userText)
             if (triggerMatch != null) {

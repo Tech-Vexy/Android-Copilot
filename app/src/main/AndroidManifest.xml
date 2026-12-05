@@ -227,6 +227,10 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".service.CopilotConfirmationReceiver"
+            android:exported="false" />
+
         <!-- ======================================================
              BOOT RECEIVER (restart service on boot)
              ====================================================== -->
