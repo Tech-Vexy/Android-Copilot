@@ -389,6 +389,28 @@ class DeviceActionExecutor @Inject constructor(
             shellTools?.forceStopApp(pkg)
                 ?: ActionResult.Failure("Shizuku tools are not available")
         }
+        "getAppOps" -> {
+            val pkg = args["packageName"] ?: args["appName"]
+                ?: return ActionResult.Failure("Missing required arg: packageName")
+            shellTools?.getAppOps(pkg)
+                ?: ActionResult.Failure("Shizuku tools are not available")
+        }
+        "grantRuntimePermission" -> {
+            val pkg = args["packageName"] ?: args["appName"]
+                ?: return ActionResult.Failure("Missing required arg: packageName")
+            val perm = args["permission"]
+                ?: return ActionResult.Failure("Missing required arg: permission")
+            shellTools?.grantRuntimePermission(pkg, perm)
+                ?: ActionResult.Failure("Shizuku tools are not available")
+        }
+        "revokeRuntimePermission" -> {
+            val pkg = args["packageName"] ?: args["appName"]
+                ?: return ActionResult.Failure("Missing required arg: packageName")
+            val perm = args["permission"]
+                ?: return ActionResult.Failure("Missing required arg: permission")
+            shellTools?.revokeRuntimePermission(pkg, perm)
+                ?: ActionResult.Failure("Shizuku tools are not available")
+        }
 
         else -> ActionResult.Failure("Unknown tool: $tool")
     }
@@ -443,6 +465,9 @@ class DeviceActionExecutor @Inject constructor(
             put("listProcesses", RiskTier.SAFE)
             put("getSystemProperty", RiskTier.SAFE)
             put("forceStopApp", RiskTier.CONFIRM)
+            put("getAppOps", RiskTier.SAFE)
+            put("grantRuntimePermission", RiskTier.CONFIRM)
+            put("revokeRuntimePermission", RiskTier.CONFIRM)
             put("undoLast", RiskTier.SAFE)
             put("describeScreen", RiskTier.SAFE)
             put("inspectScreen", RiskTier.SAFE)

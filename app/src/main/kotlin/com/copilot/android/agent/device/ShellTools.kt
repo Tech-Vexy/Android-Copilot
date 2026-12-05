@@ -70,8 +70,15 @@ class ShellTools @Inject constructor(
         unavailable()?.let { return it }
         val out = shizuku.exec("pm list packages -3")
             ?: return ActionResult.Failure("Shizuku command failed")
-        val count = out.lines().count { it.startsWith("package:") }
-        return ActionResult.Success("$count third-party packages installed")
+        val packages = out.lines()
+            .filter { it.startsWith("package:") }
+            .map { it.removePrefix("package:").trim() }
+        val names = packages.take(MAX_PACKAGE_NAMES)
+            .joinToString(", ")
+        val suffix = if (packages.size > names.split(", ").size) " (+more)" else ""
+        return ActionResult.Success(
+            "${packages.size} third-party packages installed: $names$suffix",
+        )
     }
 
     /** Top processes by resident memory, via `ps`. */
@@ -106,8 +113,55 @@ class ShellTools @Inject constructor(
         }
     }
 
+    /**
+     * Lists AppOps entries for a package — which ops (mic, camera, location,
+     * notifications...) the app can exercise and their modes. Read-only.
+     */
+    fun getAppOps(packageName: String?): ActionResult {
+        unavailable()?.let { return it }
+        val pkg = packageName?.trim()?.takeIf { it.matches(PACKAGE_REGEX) }
+            ?: return ActionResult.Failure("Missing or invalid package name")
+        val out = shizuku.exec("cmd appops get $pkg")
+            ?: return ActionResult.Failure("Shizuku command failed")
+        if (out.isBlank() || out.contains("No operations", ignoreCase = true)) {
+            return ActionResult.Success("No AppOps entries for $pkg")
+        }
+        return ActionResult.Success(out.take(MAX_OPS_OUTPUT_CHARS))
+    }
+
+    /** Grants a runtime permission to a package via `pm grant`. CONFIRM tier. */
+    fun grantRuntimePermission(packageName: String?, permission: String?): ActionResult =
+        changeRuntimePermission(packageName, permission, grant = true)
+
+    /** Revokes a runtime permission from a package via `pm revoke`. CONFIRM tier. */
+    fun revokeRuntimePermission(packageName: String?, permission: String?): ActionResult =
+        changeRuntimePermission(packageName, permission, grant = false)
+
+    private fun changeRuntimePermission(
+        packageName: String?,
+        permission: String?,
+        grant: Boolean,
+    ): ActionResult {
+        unavailable()?.let { return it }
+        val pkg = packageName?.trim()?.takeIf { it.matches(PACKAGE_REGEX) }
+            ?: return ActionResult.Failure("Missing or invalid package name")
+        val perm = permission?.trim()?.takeIf { it.matches(PERMISSION_REGEX) }
+            ?: return ActionResult.Failure("Missing or invalid permission name")
+        val verb = if (grant) "grant" else "revoke"
+        val out = shizuku.exec("pm $verb $pkg $perm")
+            ?: return ActionResult.Failure("Shizuku command failed")
+        return if (out.contains("error", ignoreCase = true) || out.contains("SecurityException", true)) {
+            ActionResult.Failure("$verb failed: ${out.take(200)}")
+        } else {
+            ActionResult.Success("${verb.replaceFirstChar { it.uppercase() }}ed $perm for $pkg")
+        }
+    }
+
     private companion object {
         val PROP_KEY_REGEX = Regex("[a-zA-Z0-9._\\-]{1,80}")
         val PACKAGE_REGEX = Regex("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+")
+        val PERMISSION_REGEX = Regex("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+")
+        const val MAX_OPS_OUTPUT_CHARS = 6_000
+        const val MAX_PACKAGE_NAMES = 30
     }
 }

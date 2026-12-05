@@ -115,6 +115,7 @@ class DeviceCapabilityRegistry @Inject constructor(
             tools = setOf(
                 "shizukuStatus", "deepDiagnostics", "listUserPackages",
                 "listProcesses", "getSystemProperty", "forceStopApp",
+                "getAppOps", "grantRuntimePermission", "revokeRuntimePermission",
             ),
         ),
         CapabilityGroup(
