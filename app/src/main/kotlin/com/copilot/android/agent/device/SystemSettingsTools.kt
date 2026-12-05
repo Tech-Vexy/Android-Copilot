@@ -339,6 +339,36 @@ class SystemSettingsTools @Inject constructor(
         }
     }
 
+    /**
+     * Lists the interactive/labelled accessibility nodes on the current screen.
+     * Read-only counterpart to [clickElement] — lets the agent see what UI
+     * elements exist (and their clickability) before acting.
+     */
+    suspend fun inspectScreen(): ActionResult {
+        accessibilityPolicyFailure()?.let { return it }
+        val service = CopilotAccessibilityService.instance
+            ?: return ActionResult.Failure("Accessibility Service not connected — enable it in Android Settings")
+        if (privacyShieldActive(service)) {
+            return ActionResult.Failure("Privacy Shield is active — screen inspection is blocked")
+        }
+        val nodes = service.getScreenNodes()
+        if (nodes.isEmpty()) {
+            return ActionResult.Success("No accessible UI elements detected on the current screen")
+        }
+        val listing = nodes.joinToString("\n") { node ->
+            buildString {
+                append("#${node.index}")
+                node.text?.let { append(" text=\"$it\"") }
+                node.contentDescription?.let { append(" desc=\"$it\"") }
+                node.className?.let { append(" [$it]") }
+                if (node.clickable) append(" clickable")
+                if (node.editable) append(" editable")
+                node.viewId?.let { append(" id=$it") }
+            }
+        }
+        return ActionResult.Success("${nodes.size} UI element(s) on screen:\n$listing")
+    }
+
     // -----------------------------------------------------------------------
     // Global navigation actions
     // -----------------------------------------------------------------------

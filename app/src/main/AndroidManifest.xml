@@ -204,6 +204,30 @@
             android:permission="moe.shizuku.manager.permission.API_V23" />
 
         <!-- ======================================================
+             HOME-SCREEN WIDGET
+             ====================================================== -->
+        <receiver
+            android:name=".service.CopilotWidgetProvider"
+            android:exported="false"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/copilot_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".service.CopilotWidgetReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.copilot.android.action.WIDGET_VOLUME_DOWN" />
+                <action android:name="com.copilot.android.action.WIDGET_VOLUME_UP" />
+            </intent-filter>
+        </receiver>
+
+        <!-- ======================================================
              BOOT RECEIVER (restart service on boot)
              ====================================================== -->
         <receiver

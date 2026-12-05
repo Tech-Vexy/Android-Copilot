@@ -96,6 +96,7 @@ object AgentToolDeclarations {
 
         // ---- Content enrichment ----
         fn("describeScreen", "Describe what is currently on screen.", required = emptySet()),
+        fn("inspectScreen", "List the interactive UI elements currently on screen (text, descriptions, clickability, view ids). Use this to see exactly what is tappable before clicking.", required = emptySet()),
         fn("proofreadText", "Proofread text for grammar and spelling.",
             "text" to Schema.string("Text to proofread"), required = setOf("text")),
         fn("summariseText", "Summarise or transform a piece of text.",

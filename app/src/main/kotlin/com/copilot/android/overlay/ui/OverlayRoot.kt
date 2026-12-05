@@ -1,6 +1,8 @@
 package com.copilot.android.overlay.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
@@ -15,6 +17,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.WarningAmber
@@ -25,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
@@ -70,6 +74,7 @@ fun OverlayRoot(
     val idleTimeoutSec by viewModel.idleTimeoutSec.collectAsState(initial = 30)
     val partialTranscript by viewModel.partialTranscript.collectAsState()
     val currentSpokenWord by viewModel.currentSpokenWord.collectAsState()
+    val errorRetryText by viewModel.errorRetryText.collectAsState()
 
     // Latest agent reply — the only "message" the sheet displays.
     val lastAgentText = remember(messages) {
@@ -106,6 +111,7 @@ fun OverlayRoot(
                 isListening = isListening,
                 isSending = isSending,
                 errorMessage = errorMessage,
+                canRetryError = errorRetryText != null,
                 inferenceSource = inferenceSource,
                 idleTimeoutSec = idleTimeoutSec,
                 onDrag = onDrag,
@@ -117,6 +123,7 @@ fun OverlayRoot(
                 onDismissChoice = viewModel::dismissChoice,
                 onSpeak = viewModel::speakMessage,
                 onDismissError = viewModel::dismissError,
+                onRetryError = viewModel::retryLastMessage,
                 onClose = viewModel::collapse,
             )
         }
@@ -215,6 +222,7 @@ private fun BottomSheet(
     isListening: Boolean,
     isSending: Boolean,
     errorMessage: String?,
+    canRetryError: Boolean,
     inferenceSource: InferenceSource?,
     idleTimeoutSec: Int,
     onDrag: (dx: Float, dy: Float) -> Unit,
@@ -226,9 +234,20 @@ private fun BottomSheet(
     onDismissChoice: (String) -> Unit,
     onSpeak: (String) -> Unit,
     onDismissError: () -> Unit,
+    onRetryError: () -> Unit,
     onClose: () -> Unit,
 ) {
     var inputText by remember { mutableStateOf("") }
+
+    // Avatar pulse synced to Phonon word timestamps — a small "bounce" each
+    // time the spoken word advances, giving the persona a talking cadence.
+    val avatarScale = remember { Animatable(1f) }
+    LaunchedEffect(spokenWord) {
+        if (spokenWord != null) {
+            avatarScale.snapTo(1.22f)
+            avatarScale.animateTo(1f, animationSpec = tween(durationMillis = 180))
+        }
+    }
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
 
     // Collapse back to the pill after an idle period with nothing pending.
@@ -281,7 +300,12 @@ private fun BottomSheet(
                 )
                 Spacer(Modifier.width(8.dp))
                 Surface(
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier
+                        .size(24.dp)
+                        .graphicsLayer {
+                            scaleX = avatarScale.value
+                            scaleY = avatarScale.value
+                        },
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surface,
                 ) {
@@ -438,6 +462,16 @@ private fun BottomSheet(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (canRetryError) {
+                            IconButton(onClick = onRetryError, modifier = Modifier.size(24.dp)) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = "Retry last message",
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
                         IconButton(onClick = onDismissError, modifier = Modifier.size(24.dp)) {
                             Icon(
                                 imageVector = Icons.Default.Close,

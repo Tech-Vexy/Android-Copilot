@@ -98,7 +98,7 @@ class DeviceCapabilityRegistry @Inject constructor(
             id = "device.ui",
             description = "Accessibility-backed UI interaction (last resort)",
             tools = setOf(
-                "describeScreen", "clickText", "clickElement", "typeText",
+                "describeScreen", "inspectScreen", "clickText", "clickElement", "typeText",
                 "pressBack", "pressHome", "pressRecents", "scrollUp", "scrollDown",
             ),
         ),

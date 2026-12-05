@@ -276,6 +276,78 @@ class CopilotAccessibilityService : AccessibilityService() {
         }
     }
 
+    // -----------------------------------------------------------------------
+    // Screen node tree — structured UI inspection for the agent
+    // -----------------------------------------------------------------------
+
+    /** One interactive/labelled node from the active window's accessibility tree. */
+    data class ScreenNode(
+        val index: Int,
+        val text: String?,
+        val contentDescription: String?,
+        val className: String?,
+        val viewId: String?,
+        val clickable: Boolean,
+        val editable: Boolean,
+        val bounds: String?,
+    )
+
+    /**
+     * Returns a bounded, flattened list of meaningful nodes in the active
+     * window. Callers are responsible for privacy-shield/policy checks.
+     */
+    fun getScreenNodes(maxNodes: Int = MAX_SCREEN_NODES): List<ScreenNode> {
+        val root = rootInActiveWindow ?: return emptyList()
+        val out = mutableListOf<ScreenNode>()
+        return try {
+            collectNodes(root, out, maxNodes, 0)
+            out
+        } finally {
+            root.recycle()
+        }
+    }
+
+    private fun collectNodes(
+        node: AccessibilityNodeInfo,
+        out: MutableList<ScreenNode>,
+        maxNodes: Int,
+        depth: Int,
+    ) {
+        if (out.size >= maxNodes || depth > MAX_NODE_SEARCH_DEPTH) return
+
+        val text = node.text?.toString()?.take(NODE_TEXT_LIMIT)
+        val desc = node.contentDescription?.toString()?.take(NODE_TEXT_LIMIT)
+        val isInteresting = !text.isNullOrBlank() ||
+            !desc.isNullOrBlank() ||
+            node.isClickable ||
+            node.isEditable ||
+            node.isScrollable
+
+        if (isInteresting) {
+            val rect = android.graphics.Rect()
+            node.getBoundsInScreen(rect)
+            out += ScreenNode(
+                index = out.size,
+                text = text?.takeIf { it.isNotBlank() },
+                contentDescription = desc?.takeIf { it.isNotBlank() },
+                className = node.className?.toString()?.substringAfterLast('.'),
+                viewId = node.viewIdResourceName,
+                clickable = node.isClickable,
+                editable = node.isEditable,
+                bounds = "${rect.left},${rect.top}-${rect.right},${rect.bottom}",
+            )
+        }
+
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            try {
+                collectNodes(child, out, maxNodes, depth + 1)
+            } finally {
+                child.recycle()
+            }
+        }
+    }
+
     /** Takes a screenshot and returns it as a Bitmap. Requires API 30+. */
     fun takeScreenshotCompat(callback: (Bitmap?) -> Unit) {
         val foregroundPackage = contextProvider.snapshot.value.foregroundApp?.packageName
@@ -316,6 +388,8 @@ class CopilotAccessibilityService : AccessibilityService() {
         private const val CONTENT_THROTTLE_MS = 200L
         private const val MAX_NODE_SEARCH_DEPTH = 30
         private const val MAX_CLICK_ANCESTOR_DEPTH = 10
+        private const val MAX_SCREEN_NODES = 60
+        private const val NODE_TEXT_LIMIT = 80
 
         @Volatile
         var instance: CopilotAccessibilityService? = null

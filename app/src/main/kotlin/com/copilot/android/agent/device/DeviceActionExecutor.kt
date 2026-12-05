@@ -245,6 +245,7 @@ class DeviceActionExecutor @Inject constructor(
         "pressRecents" -> systemSettingsTools.pressRecents()
         "scrollDown" -> systemSettingsTools.scrollDown()
         "scrollUp" -> systemSettingsTools.scrollUp()
+        "inspectScreen" -> systemSettingsTools.inspectScreen()
 
         // Contacts / calls / SMS
         "searchContacts" -> {
@@ -419,6 +420,7 @@ class DeviceActionExecutor @Inject constructor(
             put("listUserPackages", RiskTier.SAFE)
             put("undoLast", RiskTier.SAFE)
             put("describeScreen", RiskTier.SAFE)
+            put("inspectScreen", RiskTier.SAFE)
             put("proofreadText", RiskTier.SAFE)
             put("summariseText", RiskTier.SAFE)
         }

@@ -82,6 +82,10 @@ class OverlayViewModel(
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
+    /** Text of the last failed turn, offered as a one-tap retry in the error banner. */
+    private val _errorRetryText = MutableStateFlow<String?>(null)
+    val errorRetryText: StateFlow<String?> = _errorRetryText.asStateFlow()
+
     private val _inferenceSource = MutableStateFlow<InferenceSource?>(null)
     val inferenceSource: StateFlow<InferenceSource?> = _inferenceSource.asStateFlow()
 
@@ -128,6 +132,7 @@ class OverlayViewModel(
         voiceInputManager.setAssistantActive(true)
         if (ttsManager.isBusy.value) ttsManager.stop()
         _errorMessage.value = null
+        _errorRetryText.value = null
         _planProgress.value = null
         _inFlightUserMessage.value = ChatMessage(text = trimmed, fromUser = true)
         _streamingAgentMessage.value = ChatMessage(text = "", fromUser = false)
@@ -195,6 +200,15 @@ class OverlayViewModel(
 
     fun dismissError() {
         _errorMessage.value = null
+        _errorRetryText.value = null
+    }
+
+    /** Resends the last failed user message. */
+    fun retryLastMessage() {
+        val text = _errorRetryText.value ?: return
+        _errorRetryText.value = null
+        _errorMessage.value = null
+        sendMessage(text)
     }
 
     fun speakMessage(text: String) {
@@ -277,6 +291,7 @@ class OverlayViewModel(
                 }
                 is AgentEvent.Error -> {
                     Timber.w("Agent error: %s", event.userMessage)
+                    _errorRetryText.value = _inFlightUserMessage.value?.text
                     _inFlightUserMessage.value = null
                     _streamingAgentMessage.value = null
                     if (speechStreamStarted) {
