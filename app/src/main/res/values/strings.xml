@@ -6,4 +6,5 @@
     <string name="accessibility_service_summary">Screen reading and UI automation for voice commands</string>
     <string name="notification_listener_label">Android Copilot Notifications</string>
     <string name="tile_label">Copilot</string>
+    <string name="widget_description">Quick actions for Copilot</string>
 </resources>
