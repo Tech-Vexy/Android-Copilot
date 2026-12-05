@@ -108,6 +108,11 @@ class DeviceCapabilityRegistry @Inject constructor(
             tools = setOf("webSearch", "readWebPage"),
         ),
         CapabilityGroup(
+            id = "device.shizuku",
+            description = "Privileged shell-level diagnostics via Shizuku (requires Shizuku app running)",
+            tools = setOf("shizukuStatus", "deepDiagnostics", "listUserPackages"),
+        ),
+        CapabilityGroup(
             id = "device.copilot",
             description = "Copilot service lifecycle",
             tools = setOf("startCopilotService", "stopCopilotService"),

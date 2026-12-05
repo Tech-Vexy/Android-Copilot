@@ -174,6 +174,10 @@ dependencies {
     // MediaPipe Tasks Audio (Phonon TTS)
     implementation(libs.mediapipe.tasks.audio)
 
+    // Shizuku privileged execution bridge
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
+
     // Utilities
     implementation(libs.timber)
     implementation(libs.coil.compose)

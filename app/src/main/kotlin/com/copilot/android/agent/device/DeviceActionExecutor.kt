@@ -28,6 +28,7 @@ class DeviceActionExecutor @Inject constructor(
     private val contentAgent: ContentAgent?,
     private val deviceInfoTools: DeviceInfoTools? = null,
     private val toolTelemetry: ToolTelemetry? = null,
+    private val shellTools: ShellTools? = null,
 ) {
     constructor(
         systemSettingsTools: SystemSettingsTools,
@@ -356,6 +357,15 @@ class DeviceActionExecutor @Inject constructor(
                 ?: ActionResult.Failure("Device info tools are not available")
         "getDevicePolicyStatus" -> deviceInfo(DeviceInfoTools::getDevicePolicyStatus)
         "freeMemory" -> deviceInfo(DeviceInfoTools::freeMemory)
+        "shizukuStatus" ->
+            shellTools?.shizukuStatus()
+                ?: ActionResult.Failure("Shizuku tools are not available")
+        "deepDiagnostics" ->
+            shellTools?.deepDiagnostics()
+                ?: ActionResult.Failure("Shizuku tools are not available")
+        "listUserPackages" ->
+            shellTools?.listUserPackages()
+                ?: ActionResult.Failure("Shizuku tools are not available")
 
         else -> ActionResult.Failure("Unknown tool: $tool")
     }
@@ -404,6 +414,9 @@ class DeviceActionExecutor @Inject constructor(
             put("dismissNotification", RiskTier.SAFE)
             put("replyToNotification", RiskTier.IRREVERSIBLE)
             put("getAvailableSims", RiskTier.SAFE)
+            put("shizukuStatus", RiskTier.SAFE)
+            put("deepDiagnostics", RiskTier.SAFE)
+            put("listUserPackages", RiskTier.SAFE)
             put("undoLast", RiskTier.SAFE)
             put("describeScreen", RiskTier.SAFE)
             put("proofreadText", RiskTier.SAFE)

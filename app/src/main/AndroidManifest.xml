@@ -187,6 +187,17 @@
         </service>
 
         <!-- ======================================================
+             SHIZUKU PROVIDER (privileged execution bridge)
+             ====================================================== -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:multiprocess="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
+        <!-- ======================================================
              BOOT RECEIVER (restart service on boot)
              ====================================================== -->
         <receiver

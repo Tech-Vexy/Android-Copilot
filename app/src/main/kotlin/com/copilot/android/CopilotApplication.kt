@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
 import com.copilot.android.core.security.SensitiveAppGuard
+import com.copilot.android.core.shizuku.ShizukuManager
 import com.copilot.android.data.prefs.CopilotPreferences
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
@@ -20,12 +21,16 @@ class CopilotApplication : Application() {
     @Inject
     lateinit var preferences: CopilotPreferences
 
+    @Inject
+    lateinit var shizukuManager: ShizukuManager
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override fun onCreate() {
         super.onCreate()
         initTimber()
         createNotificationChannels()
+        shizukuManager.initialise()
         syncProtectedPackages()
     }
 
