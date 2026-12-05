@@ -1,5 +1,7 @@
 package com.copilot.android.ui.settings
 
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.clickable
@@ -24,6 +26,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.copilot.android.core.security.SensitiveAppGuard
 import com.copilot.android.core.shizuku.ShizukuManager
 import com.copilot.android.service.CopilotAccessibilityService
+import com.copilot.android.service.CopilotDeviceAdminReceiver
 import com.copilot.android.service.CopilotNotificationListenerService
 import com.copilot.android.service.CopilotVoiceInteractionService
 import com.copilot.android.voice.WakeWordDetector
@@ -55,9 +58,11 @@ fun SettingsScreen(
     }
     var isOverlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var isAssistantDefault by remember { mutableStateOf(isCopilotAssistant(context)) }
+    var adminStatus by remember { mutableStateOf(deviceAdminStatus(context)) }
 
     fun refreshAssistantState() {
         isAssistantDefault = isCopilotAssistant(context)
+        adminStatus = deviceAdminStatus(context)
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -143,6 +148,14 @@ fun SettingsScreen(
                     onFix = {
                         context.startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
                     }
+                )
+            }
+            item {
+                DeviceAdminRow(
+                    status = adminStatus,
+                    onEnable = {
+                        context.startActivity(deviceAdminActivationIntent(context))
+                    },
                 )
             }
 
@@ -523,6 +536,63 @@ private fun SwitchSettingRow(
         modifier = Modifier.clickable(enabled = enabled) { onToggle(!checked) },
     )
 }
+
+@Composable
+private fun DeviceAdminRow(status: String, onEnable: () -> Unit) {
+    val enabled = status != "not enabled"
+    ListItem(
+        headlineContent = { Text("Device Administrator") },
+        supportingContent = {
+            Text(
+                when (status) {
+                    "device owner" -> "Device owner — lock, reboot and wipe available"
+                    "profile owner" -> "Profile owner — lock, reboot and profile wipe available"
+                    "device admin" -> "Active — screen lock available (reboot/shutdown need owner or Shizuku)"
+                    else -> "Not enabled — tap to grant screen lock and power controls"
+                },
+            )
+        },
+        leadingContent = { Icon(Icons.Outlined.AdminPanelSettings, null) },
+        trailingContent = {
+            if (enabled) {
+                Icon(
+                    Icons.Outlined.CheckCircle,
+                    contentDescription = "Enabled",
+                    tint = MaterialTheme.colorScheme.tertiary,
+                )
+            } else {
+                TextButton(onClick = onEnable) { Text("Enable") }
+            }
+        },
+        modifier = Modifier.clickable(enabled = !enabled, onClick = onEnable),
+    )
+}
+
+/** Returns "device owner" | "profile owner" | "device admin" | "not enabled". */
+private fun deviceAdminStatus(context: android.content.Context): String {
+    val dpm = context.getSystemService(DevicePolicyManager::class.java)
+        ?: return "not enabled"
+    val admin = ComponentName(context, CopilotDeviceAdminReceiver::class.java)
+    return when {
+        dpm.isDeviceOwnerApp(context.packageName) -> "device owner"
+        dpm.isProfileOwnerApp(context.packageName) -> "profile owner"
+        dpm.isAdminActive(admin) -> "device admin"
+        else -> "not enabled"
+    }
+}
+
+private fun deviceAdminActivationIntent(context: android.content.Context): Intent =
+    Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+        putExtra(
+            DevicePolicyManager.EXTRA_DEVICE_ADMIN,
+            ComponentName(context, CopilotDeviceAdminReceiver::class.java),
+        )
+        putExtra(
+            DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+            "Android Copilot uses device admin rights to lock the screen and, " +
+                "when provisioned as device owner, reboot or wipe the device.",
+        )
+    }
 
 private fun isCopilotAssistant(context: android.content.Context): Boolean {
     // The active assistant's VoiceInteractionService component is published in

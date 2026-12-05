@@ -49,6 +49,13 @@ object AgentToolDeclarations {
         fn("startCopilotService", "Start Copilot's own foreground service.", required = emptySet()),
         fn("stopCopilotService", "Stop Copilot's own foreground service.", required = emptySet()),
 
+        // ---- Device admin ----
+        fn("getDeviceAdminStatus", "Report device-admin/device-owner status and which power controls are reachable.", required = emptySet()),
+        fn("lockScreen", "Lock the device screen immediately (needs device admin or Shizuku).", required = emptySet()),
+        fn("rebootDevice", "Reboot the device (needs device owner or Shizuku; asks for confirmation).", required = emptySet()),
+        fn("shutdownDevice", "Power the device off (needs Shizuku; asks for confirmation).", required = emptySet()),
+        fn("wipeDevice", "Factory-reset the device or wipe the managed profile (needs device/profile owner; always confirms).", required = emptySet()),
+
         // ---- On-screen interaction ----
         fn("clickText", "Click a UI element identified by its visible text.",
             "text" to Schema.string("Visible text of the element to click"), required = setOf("text")),

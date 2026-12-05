@@ -1,8 +1,10 @@
 package com.copilot.android.agent.device
 
 import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
 import android.content.Context
 import com.copilot.android.core.shizuku.ShizukuManager
+import com.copilot.android.service.CopilotDeviceAdminReceiver
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -125,6 +127,16 @@ class DeviceCapabilityRegistry @Inject constructor(
             description = "Copilot service lifecycle",
             tools = setOf("startCopilotService", "stopCopilotService"),
         ),
+        CapabilityGroup(
+            id = "device.admin",
+            description = "Device admin status, screen lock, reboot, shutdown and wipe " +
+                "(needs device admin, device/profile owner, or Shizuku depending on the tool)",
+            tools = setOf(
+                "getDeviceAdminStatus", "lockScreen", "rebootDevice",
+                "shutdownDevice", "wipeDevice",
+            ),
+            privileged = true,
+        ),
     )
 
     /** Tools that additionally require device/profile owner rights to succeed. */
@@ -143,6 +155,12 @@ class DeviceCapabilityRegistry @Inject constructor(
     fun isProfileOwner(): Boolean =
         devicePolicyManager?.isProfileOwnerApp(context.packageName) == true
 
+    /** Whether the user has activated Copilot's device-admin receiver. */
+    fun isAdminActive(): Boolean =
+        devicePolicyManager?.isAdminActive(
+            ComponentName(context, CopilotDeviceAdminReceiver::class.java),
+        ) == true
+
     /** Deployment level this install can currently reach. */
     fun deploymentLevel(): Int = when {
         isDeviceOwner() -> 2
@@ -157,6 +175,19 @@ class DeviceCapabilityRegistry @Inject constructor(
      * still report why the bridge is down.
      */
     fun isToolAvailable(toolName: String): Boolean {
+        // Device-admin tools have per-tool privilege requirements that don't
+        // map onto the device/profile-owner gate used by [privilegedTools].
+        when (toolName) {
+            "getDeviceAdminStatus" -> return true
+            "lockScreen" ->
+                if (!isAdminActive() && shizukuManager?.isReady() != true) return false
+            "rebootDevice" ->
+                if (!isDeviceOwner() && shizukuManager?.isReady() != true) return false
+            "shutdownDevice" ->
+                if (shizukuManager?.isReady() != true) return false
+            "wipeDevice" ->
+                if (!isDeviceOwner() && !isProfileOwner()) return false
+        }
         val group = groups.firstOrNull { toolName in it.tools }
         if (group?.id == "device.shizuku" && toolName != "shizukuStatus") {
             return shizukuManager?.isReady() == true
@@ -173,6 +204,10 @@ class DeviceCapabilityRegistry @Inject constructor(
     fun describeForPrompt(): String = buildString {
         appendLine("=== NATIVE DEVICE CAPABILITIES ===")
         appendLine("Deployment level: ${deploymentLevel()} (1=standard app, 2=device/profile owner)")
+        appendLine(
+            "Device admin receiver: " +
+                if (isAdminActive()) "active" else "inactive (lockScreen needs it or Shizuku)",
+        )
         shizukuManager?.let { mgr ->
             appendLine("Shizuku bridge: ${mgr.state.value} (uid=${mgr.shellUid() ?: "n/a"})")
         }
@@ -186,8 +221,12 @@ class DeviceCapabilityRegistry @Inject constructor(
             }
             if (unavailable) {
                 append(
-                    if (shizukuDown) " [requires Shizuku — unavailable]"
-                    else " [requires device owner — unavailable]",
+                    when {
+                        shizukuDown -> " [requires Shizuku — unavailable]"
+                        group.id == "device.admin" ->
+                            " [needs device admin/owner or Shizuku — partially unavailable]"
+                        else -> " [requires device owner — unavailable]"
+                    },
                 )
             }
             appendLine()
@@ -207,7 +246,8 @@ class DeviceCapabilityRegistry @Inject constructor(
     suspend fun execute(toolName: String, args: Map<String, String>): ActionResult {
         if (!isToolAvailable(toolName)) {
             return ActionResult.Failure(
-                "Tool '$toolName' requires device/profile owner privileges",
+                "Tool '$toolName' requires elevated privileges " +
+                    "(device admin, device/profile owner, or Shizuku)",
             )
         }
         return deviceActionExecutor.execute(toolName, args)

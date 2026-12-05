@@ -2,6 +2,7 @@ package com.copilot.android.agent.device
 
 import com.copilot.android.agent.content.ContentAgent
 import com.copilot.android.core.ChoiceOption
+import com.copilot.android.core.admin.DeviceAdminManager
 import com.copilot.android.core.Contact
 import com.copilot.android.core.RiskTier
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +30,7 @@ class DeviceActionExecutor @Inject constructor(
     private val deviceInfoTools: DeviceInfoTools? = null,
     private val toolTelemetry: ToolTelemetry? = null,
     private val shellTools: ShellTools? = null,
+    private val deviceAdminManager: DeviceAdminManager? = null,
 ) {
     constructor(
         systemSettingsTools: SystemSettingsTools,
@@ -229,6 +231,13 @@ class DeviceActionExecutor @Inject constructor(
             ?: ActionResult.Failure("Missing required arg: packageName")
         "startCopilotService" -> systemSettingsTools.setCopilotServiceRunning(true)
         "stopCopilotService" -> systemSettingsTools.setCopilotServiceRunning(false)
+
+        // Device admin / power control
+        "getDeviceAdminStatus" -> deviceAdmin(DeviceAdminManager::statusReport)
+        "lockScreen" -> deviceAdmin(DeviceAdminManager::lockScreen)
+        "rebootDevice" -> deviceAdmin(DeviceAdminManager::reboot)
+        "shutdownDevice" -> deviceAdmin(DeviceAdminManager::shutdown)
+        "wipeDevice" -> deviceAdmin(DeviceAdminManager::wipeData)
         "findApp" -> {
             val query = args["query"] ?: return ActionResult.Failure("Missing required arg: query")
             val apps = systemSettingsTools.findAppByName(query)
@@ -446,6 +455,10 @@ class DeviceActionExecutor @Inject constructor(
         deviceInfoTools?.let(block)
             ?: ActionResult.Failure("Device info tools are not available")
 
+    private fun deviceAdmin(block: (DeviceAdminManager) -> ActionResult): ActionResult =
+        deviceAdminManager?.let(block)
+            ?: ActionResult.Failure("Device admin tools are not available")
+
     private fun String.looksLikePhoneNumber(): Boolean =
         isNotEmpty() && none { it.isLetter() } && any { it.isDigit() }
 
@@ -500,6 +513,11 @@ class DeviceActionExecutor @Inject constructor(
             put("getAppStandbyBucket", RiskTier.SAFE)
             put("setAppStandbyBucket", RiskTier.CONFIRM)
             put("undoLast", RiskTier.SAFE)
+            put("getDeviceAdminStatus", RiskTier.SAFE)
+            put("lockScreen", RiskTier.CONFIRM)
+            put("rebootDevice", RiskTier.IRREVERSIBLE)
+            put("shutdownDevice", RiskTier.IRREVERSIBLE)
+            put("wipeDevice", RiskTier.IRREVERSIBLE)
             put("describeScreen", RiskTier.SAFE)
             put("inspectScreen", RiskTier.SAFE)
             put("proofreadText", RiskTier.SAFE)

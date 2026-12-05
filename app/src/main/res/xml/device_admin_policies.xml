@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<device-admin xmlns:android="http://schemas.android.com/apk/res/android">
+    <!--
+        Policies Copilot may exercise while active as a device admin.
+        Note: since Android 5.x most policy enforcement moved to device
+        owner; these declarations keep the receiver valid and document the
+        capabilities the app requests (screen lock, wipe, password rules).
+    -->
+    <uses-policies>
+        <force-lock />
+        <wipe-data />
+        <reset-password />
+        <limit-password />
+        <watch-login />
+    </uses-policies>
+</device-admin>

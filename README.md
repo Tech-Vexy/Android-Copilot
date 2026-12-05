@@ -15,6 +15,9 @@ interaction, and tools for common device actions.
 - Device actions such as launching apps, interacting with the focused text field,
   controlling supported settings, and managing notifications.
 - Contact, call, SMS, and media actions where supported and permitted.
+- Device-admin capabilities: screen lock for any user-granted device admin,
+  and reboot/shutdown/wipe when the app is provisioned as device/profile owner
+  or the Shizuku bridge is running.
 - Saved workflows, memory, and a configurable Privacy Shield.
 - Confirmation before app launches, settings changes, and other sensitive actions.
 
@@ -48,7 +51,9 @@ background service—not services owned by other apps.
 On first launch, follow onboarding and grant only the permissions needed for the
 features you want. Accessibility, notification-listener, and display-over-other-
 apps access are enabled through Android settings. Microphone, contacts, calling,
-and SMS use Android runtime permissions.
+and SMS use Android runtime permissions. Device admin is an optional grant that
+enables screen locking; full reboot, shutdown, and wipe require device-owner
+provisioning or Shizuku.
 
 ## Permissions and privacy
 

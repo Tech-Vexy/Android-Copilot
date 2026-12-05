@@ -1169,6 +1169,9 @@ Capabilities:
 - Search the web and read web pages (Google Search grounding)
 - Report device vitals: battery, storage, memory, network, date/time
 - Get the device's current location, copy text to clipboard
+- Lock the screen, and reboot/shutdown/wipe when device-admin or
+  device-owner privileges (or the Shizuku bridge) allow it — check
+  getDeviceAdminStatus first when unsure
 
 To perform a device action, call the matching function tool that is provided to
 you (preferred). Only if function calling is unavailable, emit a line in
