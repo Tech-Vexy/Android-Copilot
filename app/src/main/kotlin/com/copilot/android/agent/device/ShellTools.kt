@@ -73,4 +73,41 @@ class ShellTools @Inject constructor(
         val count = out.lines().count { it.startsWith("package:") }
         return ActionResult.Success("$count third-party packages installed")
     }
+
+    /** Top processes by resident memory, via `ps`. */
+    fun listProcesses(): ActionResult {
+        unavailable()?.let { return it }
+        val out = shizuku.exec("ps -A -o PID,RSS,NAME | sort -k2 -nr | head -n 15")
+            ?: return ActionResult.Failure("Shizuku command failed")
+        return ActionResult.Success(out)
+    }
+
+    /** Reads a single Android system property (`getprop`). */
+    fun getSystemProperty(key: String?): ActionResult {
+        unavailable()?.let { return it }
+        val k = key?.trim()?.takeIf { it.matches(PROP_KEY_REGEX) }
+            ?: return ActionResult.Failure("Missing or invalid property key")
+        val out = shizuku.exec("getprop $k")
+            ?: return ActionResult.Failure("Shizuku command failed")
+        return ActionResult.Success("$k = ${out.trim().ifBlank { "(unset)" }}")
+    }
+
+    /** Force-stops a package via `am force-stop`. Destructive — CONFIRM tier. */
+    fun forceStopApp(packageName: String?): ActionResult {
+        unavailable()?.let { return it }
+        val pkg = packageName?.trim()?.takeIf { it.matches(PACKAGE_REGEX) }
+            ?: return ActionResult.Failure("Missing or invalid package name")
+        val out = shizuku.exec("am force-stop $pkg")
+            ?: return ActionResult.Failure("Shizuku command failed")
+        return if (out.contains("error", ignoreCase = true)) {
+            ActionResult.Failure("force-stop failed: ${out.take(200)}")
+        } else {
+            ActionResult.Success("Force-stopped $pkg")
+        }
+    }
+
+    private companion object {
+        val PROP_KEY_REGEX = Regex("[a-zA-Z0-9._\\-]{1,80}")
+        val PACKAGE_REGEX = Regex("[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+")
+    }
 }

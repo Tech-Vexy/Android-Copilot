@@ -763,7 +763,14 @@ class AgentRunner @Inject constructor(
         val resume = pendingResumes.remove(actionId)
         val beforeSnapshot = contextProvider.snapshot.value
         val result = executeConfirmedAction(action)
-        val text = if (result.success) "✅ ${result.message}" else "⚠️ ${result.message}"
+        val launchNote = if (result.success && action.toolName == "launchApp") {
+            verifyAppLaunched(action.args)
+        } else null
+        val text = buildString {
+            append(if (result.success) "✅ " else "⚠️ ")
+            append(result.message)
+            launchNote?.let { append("\n").append(it) }
+        }
         appendAgentMessageNow("${action.title}\n$text", sid)
         emit(AgentEvent.Token("$text\n"))
 
@@ -872,6 +879,26 @@ class AgentRunner @Inject constructor(
                 ConfirmedResult(true, result.message)
             }
             is ActionResult.Failure -> ConfirmedResult(false, result.message)
+        }
+    }
+
+    /**
+     * Post-launch verification: gives the activity manager a moment to bring
+     * the target forward, then checks the accessibility-reported foreground
+     * package against the requested target.
+     */
+    private suspend fun verifyAppLaunched(args: Map<String, String>): String? {
+        val target = (args["packageName"] ?: args["appName"])?.trim()
+            ?.takeIf { it.isNotBlank() } ?: return null
+        kotlinx.coroutines.delay(LAUNCH_VERIFY_DELAY_MS)
+        val fg = contextProvider.snapshot.value.foregroundApp ?: return null
+        val matches = fg.packageName == target ||
+            fg.packageName.startsWith("$target.") ||
+            fg.appLabel.equals(target, ignoreCase = true)
+        return if (matches) {
+            "✓ verified — ${fg.appLabel} is in the foreground"
+        } else {
+            "⚠ could not confirm '$target' reached the foreground (current: ${fg.appLabel})"
         }
     }
 
@@ -1075,6 +1102,7 @@ class AgentRunner @Inject constructor(
         private const val MAX_ACTION_RESULT_CHARS = 500
         private const val MAX_CHOICE_OPTIONS = 8
         private const val UI_REFRESH_TIMEOUT_MS = 1_200L
+        private const val LAUNCH_VERIFY_DELAY_MS = 900L
         private val COMPUTER_USE_INTENT_REGEX = Regex(
             "(?i)\\b(tap|click|type|scroll|swipe|select|fill in|open|launch|navigate|press back|press home|press recents|" +
                 "on[- ]screen|screen element|interact with (?:the )?screen)\\b"

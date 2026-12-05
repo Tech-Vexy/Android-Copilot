@@ -375,6 +375,20 @@ class DeviceActionExecutor @Inject constructor(
         "listUserPackages" ->
             shellTools?.listUserPackages()
                 ?: ActionResult.Failure("Shizuku tools are not available")
+        "listProcesses" ->
+            shellTools?.listProcesses()
+                ?: ActionResult.Failure("Shizuku tools are not available")
+        "getSystemProperty" -> {
+            val key = args["key"] ?: return ActionResult.Failure("Missing required arg: key")
+            shellTools?.getSystemProperty(key)
+                ?: ActionResult.Failure("Shizuku tools are not available")
+        }
+        "forceStopApp" -> {
+            val pkg = args["packageName"] ?: args["appName"]
+                ?: return ActionResult.Failure("Missing required arg: packageName")
+            shellTools?.forceStopApp(pkg)
+                ?: ActionResult.Failure("Shizuku tools are not available")
+        }
 
         else -> ActionResult.Failure("Unknown tool: $tool")
     }
@@ -426,6 +440,9 @@ class DeviceActionExecutor @Inject constructor(
             put("shizukuStatus", RiskTier.SAFE)
             put("deepDiagnostics", RiskTier.SAFE)
             put("listUserPackages", RiskTier.SAFE)
+            put("listProcesses", RiskTier.SAFE)
+            put("getSystemProperty", RiskTier.SAFE)
+            put("forceStopApp", RiskTier.CONFIRM)
             put("undoLast", RiskTier.SAFE)
             put("describeScreen", RiskTier.SAFE)
             put("inspectScreen", RiskTier.SAFE)

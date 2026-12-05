@@ -2,6 +2,7 @@ package com.copilot.android.agent.device
 
 import android.app.admin.DevicePolicyManager
 import android.content.Context
+import com.copilot.android.core.shizuku.ShizukuManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -31,6 +32,7 @@ import javax.inject.Singleton
 class DeviceCapabilityRegistry @Inject constructor(
     @ApplicationContext private val context: Context,
     private val deviceActionExecutor: DeviceActionExecutor,
+    private val shizukuManager: ShizukuManager? = null,
 ) {
 
     /** A discoverable family of device capabilities. */
@@ -110,7 +112,10 @@ class DeviceCapabilityRegistry @Inject constructor(
         CapabilityGroup(
             id = "device.shizuku",
             description = "Privileged shell-level diagnostics via Shizuku (requires Shizuku app running)",
-            tools = setOf("shizukuStatus", "deepDiagnostics", "listUserPackages"),
+            tools = setOf(
+                "shizukuStatus", "deepDiagnostics", "listUserPackages",
+                "listProcesses", "getSystemProperty", "forceStopApp",
+            ),
         ),
         CapabilityGroup(
             id = "device.copilot",
@@ -142,8 +147,17 @@ class DeviceCapabilityRegistry @Inject constructor(
         else -> 1
     }
 
-    /** Whether [toolName] is currently executable given privilege level. */
+    /**
+     * Whether [toolName] is currently executable given privilege level.
+     * Shizuku-bridge tools additionally require the bridge to be live
+     * (bound UserService); `shizukuStatus` stays available so the agent can
+     * still report why the bridge is down.
+     */
     fun isToolAvailable(toolName: String): Boolean {
+        val group = groups.firstOrNull { toolName in it.tools }
+        if (group?.id == "device.shizuku" && toolName != "shizukuStatus") {
+            return shizukuManager?.isReady() == true
+        }
         if (toolName !in privilegedTools) return true
         return isDeviceOwner() || isProfileOwner()
     }
@@ -156,13 +170,23 @@ class DeviceCapabilityRegistry @Inject constructor(
     fun describeForPrompt(): String = buildString {
         appendLine("=== NATIVE DEVICE CAPABILITIES ===")
         appendLine("Deployment level: ${deploymentLevel()} (1=standard app, 2=device/profile owner)")
+        shizukuManager?.let { mgr ->
+            appendLine("Shizuku bridge: ${mgr.state.value} (uid=${mgr.shellUid() ?: "n/a"})")
+        }
         groups.forEach { group ->
             val unavailable = group.tools.any { !isToolAvailable(it) }
+            val shizukuDown = group.id == "device.shizuku" &&
+                shizukuManager?.isReady() != true
             append("- ${group.id}: ${group.description}")
             if (group.requiredPermissions.isNotEmpty()) {
                 append(" [needs: ${group.requiredPermissions.joinToString()}]")
             }
-            if (unavailable) append(" [requires device owner — unavailable]")
+            if (unavailable) {
+                append(
+                    if (shizukuDown) " [requires Shizuku — unavailable]"
+                    else " [requires device owner — unavailable]",
+                )
+            }
             appendLine()
         }
         appendLine("Prefer native tools over accessibility UI actions when possible.")
