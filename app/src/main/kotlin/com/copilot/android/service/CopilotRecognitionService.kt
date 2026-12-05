@@ -68,8 +68,9 @@ class CopilotRecognitionService : RecognitionService() {
         voiceInputManager.stopListening()
     }
 
-    override fun onTriggerIntent(intent: Intent?) {
-        Timber.i("RecognitionService.onTriggerIntent")
+    override fun onStopListening(listener: Callback?) {
+        Timber.i("RecognitionService.onStopListening")
+        voiceInputManager.stopListening()
     }
 
     private companion object {

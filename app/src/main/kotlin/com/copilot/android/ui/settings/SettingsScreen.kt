@@ -1,9 +1,8 @@
 package com.copilot.android.ui.settings
 
-import android.content.ComponentName
+import android.app.VoiceInteractionManager
 import android.content.Intent
 import android.provider.Settings
-import android.service.voice.VoiceInteractionManager
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn

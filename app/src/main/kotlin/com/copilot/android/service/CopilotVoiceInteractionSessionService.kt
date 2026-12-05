@@ -27,15 +27,15 @@ class CopilotVoiceInteractionSessionService : VoiceInteractionSessionService() {
 
     override fun onNewSession(args: Bundle?): VoiceInteractionSession {
         Timber.i("Voice interaction session requested")
-        return CopilotSession(this)
+        return CopilotSession()
     }
 
-    private inner class CopilotSession(service: VoiceInteractionSessionService) :
-        VoiceInteractionSession(service) {
+    private inner class CopilotSession :
+        VoiceInteractionSession(this@CopilotVoiceInteractionSessionService) {
 
         override fun onShow(args: Bundle?, showFlags: Int) {
             Timber.i("Voice interaction session shown (flags=%d)", showFlags)
-            if (!CopilotService.start(service)) {
+            if (!CopilotService.start(this@CopilotVoiceInteractionSessionService)) {
                 Timber.w("Could not start CopilotService for assist invocation")
             }
             overlayManager.show()
@@ -44,11 +44,6 @@ class CopilotVoiceInteractionSessionService : VoiceInteractionSessionService() {
 
         override fun onHide() {
             Timber.i("Voice interaction session hidden")
-            voiceInputManager.stopListening()
-        }
-
-        override fun onDone() {
-            Timber.i("Voice interaction session done")
             voiceInputManager.stopListening()
         }
     }

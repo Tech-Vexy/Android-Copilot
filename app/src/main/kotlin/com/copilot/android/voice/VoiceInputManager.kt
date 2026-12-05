@@ -12,9 +12,9 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.core.content.ContextCompat
 import com.copilot.android.service.CopilotVoiceService
-import com.google.mlkit.common.FeatureStatus
-import com.google.mlkit.genai.speechrecognition.AudioSource
-import com.google.mlkit.genai.speechrecognition.DownloadStatus
+import com.google.mlkit.genai.common.DownloadStatus
+import com.google.mlkit.genai.common.FeatureStatus
+import com.google.mlkit.genai.common.audio.AudioSource
 import com.google.mlkit.genai.speechrecognition.SpeechRecognition
 import com.google.mlkit.genai.speechrecognition.SpeechRecognizerOptions
 import com.google.mlkit.genai.speechrecognition.SpeechRecognizerResponse
@@ -25,12 +25,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import timber.log.Timber
 import java.util.Locale
@@ -83,6 +85,7 @@ class VoiceInputManager @Inject constructor(
     // --- ML Kit path ---------------------------------------------------------
     private var mlKitClient: com.google.mlkit.genai.speechrecognition.SpeechRecognizer? = null
     private var recognitionJob: Job? = null
+    private var endpointJob: Job? = null
 
     /** Session state touched by the ML Kit collector (single coroutine). */
     private class MlKitSession {
@@ -95,9 +98,10 @@ class VoiceInputManager @Inject constructor(
     }
     private var mlKitSession: MlKitSession? = null
 
-    private var mlKitChecked = false
-    private var mlKitUsable = false
+    private var mlKitState = MlKitState.UNKNOWN
     private var startRequested = false
+
+    private enum class MlKitState { UNKNOWN, PROBING, READY, UNAVAILABLE }
 
     fun startListening() {
         if (startRequested || startRequestedOrActive()) return
@@ -122,61 +126,84 @@ class VoiceInputManager @Inject constructor(
     private fun engineActive(): Boolean =
         recognizer != null || recognitionJob?.isActive == true
 
-    /**
-     * Picks the STT engine. The ML Kit probe is synchronous and cached: when the
-     * model still needs downloading we kick the download off in the background
-     * and use the platform recognizer for this session — subsequent sessions
-     * pick ML Kit up automatically once [DownloadStatus.DownloadCompleted].
-     */
-    private fun mlKitPreferred(): Boolean {
-        if (mlKitChecked) return mlKitUsable
-        mlKitChecked = true
-        mlKitUsable = checkMlKitAvailable()
-        if (!mlKitUsable) Timber.i("ML Kit speech recognition unavailable — using platform STT")
-        return mlKitUsable
+    internal fun startListeningFromService() {
+        if (engineActive()) return
+        // Unit tests run with SDK_INT = 0 and must reach the platform path
+        // synchronously; the ML Kit probe is suspend and runs on a coroutine.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || mlKitState == MlKitState.UNAVAILABLE) {
+            startPlatformRecognition()
+            return
+        }
+        scope.launch {
+            if (probeMlKit()) {
+                startMlKitRecognition()
+            } else {
+                startPlatformRecognition()
+            }
+        }
     }
 
-    private fun checkMlKitAvailable(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+    /**
+     * Probes ML Kit availability (suspend — checkStatus is a suspend API).
+     * When the model is [FeatureStatus.DOWNLOADABLE] the download runs in the
+     * background and this session falls back to the platform recognizer;
+     * once [DownloadStatus.DownloadCompleted] arrives, [mlKitState] flips to
+     * READY and subsequent sessions use ML Kit automatically.
+     */
+    private suspend fun probeMlKit(): Boolean {
+        when (mlKitState) {
+            MlKitState.READY -> return true
+            MlKitState.PROBING, MlKitState.UNAVAILABLE -> return false
+            MlKitState.UNKNOWN -> {}
+        }
+        mlKitState = MlKitState.PROBING
         return try {
-            val client = mlKitClient()
-            when (client.checkStatus()) {
-                FeatureStatus.AVAILABLE -> true
+            when (mlKitClient().checkStatus()) {
+                FeatureStatus.AVAILABLE -> {
+                    mlKitState = MlKitState.READY
+                    true
+                }
                 FeatureStatus.DOWNLOADABLE -> {
-                    downloadMlKitModelInBackground(client)
+                    downloadMlKitModelInBackground()
+                    mlKitState = MlKitState.UNAVAILABLE
                     false
                 }
-                else -> false
+                else -> {
+                    mlKitState = MlKitState.UNAVAILABLE
+                    false
+                }
             }
         } catch (e: Exception) {
             Timber.w(e, "ML Kit speech recognition check failed")
+            mlKitState = MlKitState.UNAVAILABLE
             false
         }
     }
 
-    private fun downloadMlKitModelInBackground(
-        client: com.google.mlkit.genai.speechrecognition.SpeechRecognizer,
-    ) {
+    private fun downloadMlKitModelInBackground() {
+        val client = mlKitClient ?: return
         scope.launch(Dispatchers.IO) {
             try {
                 var completed = false
                 client.download().collect { status ->
                     when (status) {
                         is DownloadStatus.DownloadCompleted -> completed = true
-                        is DownloadStatus.DownloadFailed ->
-                            Timber.w("ML Kit STT model download failed")
+                        is DownloadStatus.DownloadStarted -> {}
                         is DownloadStatus.DownloadProgress -> {}
+                        is DownloadStatus.DownloadFailed ->
+                            Timber.w("ML Kit STT model download failed: %s", status.e)
+                        else -> {}
                     }
                 }
-                if (completed) {
-                    mlKitUsable = true
+                mlKitState = if (completed) {
                     Timber.i("ML Kit STT model ready — next session will use ML Kit")
+                    MlKitState.READY
                 } else {
-                    mlKitChecked = false // allow re-check on the next session
+                    MlKitState.UNAVAILABLE
                 }
             } catch (e: Exception) {
                 Timber.w(e, "ML Kit STT model download error")
-                mlKitChecked = false
+                mlKitState = MlKitState.UNAVAILABLE
             }
         }
     }
@@ -232,14 +259,11 @@ class VoiceInputManager @Inject constructor(
                             }
                             noteVoiceActivity(session)
                         }
-                        is SpeechRecognizerResponse.AudioLevelResponse -> {
-                            onAudioLevel(session, response.audioLevel)
-                        }
                         is SpeechRecognizerResponse.CompletedResponse -> {
                             finishMlKitSession(session, emitTranscript = true)
                         }
                         is SpeechRecognizerResponse.ErrorResponse -> {
-                            Timber.w("ML Kit STT error: %s", response)
+                            Timber.w("ML Kit STT error: %s", response.e)
                             finishMlKitSession(session, emitTranscript = false)
                         }
                     }
@@ -252,6 +276,8 @@ class VoiceInputManager @Inject constructor(
                 finishMlKitSession(session, emitTranscript = false)
             }
         }
+
+        startEndpointWatchdog(client, session)
     }
 
     private fun noteVoiceActivity(session: MlKitSession) {
@@ -260,22 +286,28 @@ class VoiceInputManager @Inject constructor(
     }
 
     /**
-     * ML Kit mic streaming has no built-in end-of-speech detection, so we
-     * endpoint on the reported audio level: once speech has been heard, a
-     * sustained quiet period (or the max session length) stops recognition.
+     * ML Kit mic streaming has no end-of-speech signal, so a watchdog ends the
+     * session after [SILENCE_ENDPOINT_MS] without new partial/final text once
+     * speech was heard, or at [MAX_SESSION_MS] regardless.
      */
-    private fun onAudioLevel(session: MlKitSession, level: Int) {
-        val now = SystemClock.elapsedRealtime()
-        if (level >= SPEECH_LEVEL_THRESHOLD) {
-            noteVoiceActivity(session)
-            return
-        }
-        if (!session.heardSpeech) return
-        val quietFor = now - session.lastVoiceActivityMs
-        if (quietFor >= SILENCE_ENDPOINT_MS ||
-            now - session.sessionStartMs >= MAX_SESSION_MS
-        ) {
-            mlKitClient?.stopRecognition()
+    private fun startEndpointWatchdog(
+        client: com.google.mlkit.genai.speechrecognition.SpeechRecognizer,
+        session: MlKitSession,
+    ) {
+        endpointJob = scope.launch {
+            while (isActive) {
+                delay(ENDPOINT_TICK_MS)
+                if (mlKitSession !== session) break
+                val now = SystemClock.elapsedRealtime()
+                val silentTooLong = session.heardSpeech &&
+                    now - session.lastVoiceActivityMs >= SILENCE_ENDPOINT_MS
+                val timedOut = now - session.sessionStartMs >= MAX_SESSION_MS
+                if (silentTooLong || timedOut) {
+                    Timber.d("ML Kit STT endpoint: silent=%s timeout=%s", silentTooLong, timedOut)
+                    runCatching { client.stopRecognition() }
+                    break
+                }
+            }
         }
     }
 
@@ -284,6 +316,8 @@ class VoiceInputManager @Inject constructor(
         session.finished = true
         if (mlKitSession === session) mlKitSession = null
         recognitionJob = null
+        endpointJob?.cancel()
+        endpointJob = null
 
         val text = session.finalText.ifBlank { session.latestPartial }
         if (emitTranscript && text.isNotBlank()) {
@@ -366,15 +400,6 @@ class VoiceInputManager @Inject constructor(
         }
     }
 
-    internal fun startListeningFromService() {
-        if (engineActive()) return
-        if (mlKitPreferred()) {
-            startMlKitRecognition()
-        } else {
-            startPlatformRecognition()
-        }
-    }
-
     fun stopListening() {
         if (startRequested || startRequestedOrActive()) {
             stopListeningFromService()
@@ -386,9 +411,14 @@ class VoiceInputManager @Inject constructor(
         startRequested = false
         recognitionJob?.cancel()
         recognitionJob = null
+        endpointJob?.cancel()
+        endpointJob = null
         mlKitSession?.finished = true
         mlKitSession = null
-        runCatching { mlKitClient?.stopRecognition() }
+        val client = mlKitClient
+        if (client != null) {
+            scope.launch { runCatching { client.stopRecognition() } }
+        }
         recognizer?.destroy()
         recognizer = null
         _isListening.value = false
@@ -416,10 +446,10 @@ class VoiceInputManager @Inject constructor(
     }
 
     private companion object {
-        /** AudioLevelResponse is normalized 0–100; below this counts as silence. */
-        const val SPEECH_LEVEL_THRESHOLD = 15
-        /** Quiet time after speech that ends the ML Kit session. */
-        const val SILENCE_ENDPOINT_MS = 1_500L
+        /** Quiet period after the last transcript update that ends an ML Kit session. */
+        const val SILENCE_ENDPOINT_MS = 1_800L
+        /** How often the endpoint watchdog evaluates session state. */
+        const val ENDPOINT_TICK_MS = 250L
         /** Hard cap so a noisy room cannot hold the mic forever. */
         const val MAX_SESSION_MS = 30_000L
     }

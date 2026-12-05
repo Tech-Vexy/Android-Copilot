@@ -137,7 +137,7 @@ class TtsManager @Inject constructor(
         }
     }
 
-    private fun speakWithPlatformTts(text: String, requestGeneration: Long) {
+    private suspend fun speakWithPlatformTts(text: String, requestGeneration: Long) {
         var queued = false
         try {
             if (!initialisation.await() || requestGeneration != speechRequestGeneration) return
