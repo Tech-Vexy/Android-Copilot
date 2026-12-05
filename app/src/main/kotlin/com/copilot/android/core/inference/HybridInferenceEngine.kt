@@ -5,16 +5,22 @@ package com.copilot.android.core.inference
 import android.graphics.Bitmap
 import com.copilot.android.core.InferenceSource
 import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.InferenceMode
 import com.google.firebase.ai.OnDeviceConfig
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.FunctionCallPart
+import com.google.firebase.ai.type.GenerativeBackend
 import com.google.firebase.ai.type.ImagePart
 import com.google.firebase.ai.type.TextPart
 import com.google.firebase.ai.type.Tool
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import timber.log.Timber
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -22,10 +28,12 @@ import javax.inject.Singleton
 /**
  * Hybrid inference implementation using Firebase AI Logic.
  *
- * Strategy:
- *  1. Try on-device Gemini Nano via ML Kit Prompt API (fast, private, free).
- *  2. Fall back to cloud Gemini Flash via Firebase AI Logic when the device
- *     does not support AICore or the on-device model is not ready.
+ * Streamed chat prefers on-device Gemini Nano and falls back to Gemini 4 Neon.
+ * One-shot and grounded requests use Gemini 3.8 Flash; screen interaction uses
+ * Gemini 4 Hydrogen through the app's prompt-driven accessibility action flow.
+ *
+ * This does not enable a separate Gemini Live session or Firebase's native
+ * Computer Use tool.
  *
  * Routing is controlled by [OnDeviceConfig] with [InferenceMode.PREFER_ON_DEVICE];
  * each [com.google.firebase.ai.type.GenerateContentResponse] reports which
@@ -34,10 +42,32 @@ import javax.inject.Singleton
 @Singleton
 class HybridInferenceEngine @Inject constructor() : InferenceEngine {
 
-    private val model by lazy {
-        Firebase.ai().generativeModel(
-            modelName = "gemini-2.5-flash-lite",
+    private val firebaseAI by lazy {
+        Firebase.ai(backend = GenerativeBackend.agentPlatform())
+    }
+
+    /** Structured device-action tools exposed to the chat and computer-use models. */
+    private val agentTool = Tool.functionDeclarations(AgentToolDeclarations.declarations)
+
+    private val chatModel by lazy {
+        firebaseAI.generativeModel(
+            modelName = CHAT_MODEL_NAME,
             onDeviceConfig = OnDeviceConfig(InferenceMode.PREFER_ON_DEVICE),
+            tools = listOf(agentTool),
+        )
+    }
+
+    private val fastModel by lazy {
+        firebaseAI.generativeModel(
+            modelName = FAST_MODEL_NAME,
+            onDeviceConfig = OnDeviceConfig(InferenceMode.PREFER_ON_DEVICE),
+        )
+    }
+
+    private val computerUseModel by lazy {
+        firebaseAI.generativeModel(
+            modelName = COMPUTER_USE_MODEL_NAME,
+            tools = listOf(agentTool),
         )
     }
 
@@ -46,8 +76,8 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
      * ground against the live web, so search/URL tasks always run here.
      */
     private val groundedModel by lazy {
-        Firebase.ai().generativeModel(
-            modelName = "gemini-2.5-flash",
+        firebaseAI.generativeModel(
+            modelName = FAST_MODEL_NAME,
             tools = listOf(Tool.googleSearch(), Tool.urlContext()),
         )
     }
@@ -57,7 +87,7 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
         userPrompt: String,
     ): InferenceResult {
         return try {
-            val response = model.generateContent(userContent("$systemPrompt\n\n$userPrompt"))
+            val response = fastModel.generateContent(userContent("$systemPrompt\n\n$userPrompt"))
             val text = response.text ?: return InferenceResult.Failure("Empty response from model")
             val source = response.inferenceSource.toAppSource()
             Timber.d("Inference complete source=%s chars=%d", source, text.length)
@@ -71,13 +101,26 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
     override fun streamText(
         systemPrompt: String,
         userPrompt: String,
+    ): Flow<InferenceResult> = streamModel(chatModel, systemPrompt, userPrompt)
+
+    override fun streamComputerUseText(
+        systemPrompt: String,
+        userPrompt: String,
+    ): Flow<InferenceResult> = streamModel(computerUseModel, systemPrompt, userPrompt)
+
+    private fun streamModel(
+        model: GenerativeModel,
+        systemPrompt: String,
+        userPrompt: String,
     ): Flow<InferenceResult> = flow {
         try {
             var accumulated = ""
             var source = InferenceSource.CLOUD
+            val functionCalls = mutableListOf<FunctionCallPart>()
             val finished = withTimeoutOrNull(STREAM_TIMEOUT_MS) {
                 model.generateContentStream(userContent("$systemPrompt\n\n$userPrompt")).collect { chunk ->
                     source = chunk.inferenceSource.toAppSource()
+                    functionCalls += chunk.functionCalls
                     val token = chunk.text ?: return@collect
                     accumulated += token
                     emit(InferenceResult.Partial(token))
@@ -88,7 +131,11 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
                 Timber.w("Inference stream timed out after %d ms", STREAM_TIMEOUT_MS)
                 emit(InferenceResult.Failure("Response timed out — the model took too long to reply."))
             } else {
-                emit(InferenceResult.Complete(accumulated, source))
+                val toolCalls = functionCalls.mapNotNull { it.toModelToolCall() }
+                if (toolCalls.isNotEmpty()) {
+                    Timber.d("Model requested %d tool call(s): %s", toolCalls.size, toolCalls.map { it.name })
+                }
+                emit(InferenceResult.Complete(accumulated, source, toolCalls))
             }
         } catch (e: Exception) {
             Timber.e(e, "Streaming inference failed")
@@ -102,7 +149,7 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
                 "user",
                 listOf(ImagePart(image), TextPart(prompt)),
             )
-            model.generateContent(content).text
+            computerUseModel.generateContent(content).text
         } catch (e: Exception) {
             Timber.w(e, "Image description failed")
             null
@@ -146,7 +193,23 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
     private fun userContent(text: String): Content =
         Content("user", listOf(TextPart(text)))
 
+    private fun FunctionCallPart.toModelToolCall(): ModelToolCall? {
+        if (name.isBlank()) return null
+        val args = args.mapNotNull { (key, value) ->
+            when {
+                value is JsonNull -> null
+                value is JsonPrimitive -> key to value.content
+                else -> key to value.toString()
+            }
+        }.toMap()
+        return ModelToolCall(name = name, args = args)
+    }
+
     private companion object {
+        const val CHAT_MODEL_NAME = "gemini-4-neon"
+        const val FAST_MODEL_NAME = "gemini-3.8-flash"
+        const val COMPUTER_USE_MODEL_NAME = "gemini-4-hydrogen"
+
         /** Whole-stream timeout — covers slow on-device first tokens and stalls. */
         const val STREAM_TIMEOUT_MS = 90_000L
     }

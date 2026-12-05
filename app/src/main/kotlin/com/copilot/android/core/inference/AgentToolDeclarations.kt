@@ -1,0 +1,186 @@
+package com.copilot.android.core.inference
+
+import com.google.firebase.ai.type.FunctionDeclaration
+import com.google.firebase.ai.type.Schema
+
+/**
+ * Structured tool-calling schemas for every device agent tool.
+ *
+ * These declarations are registered with the Gemini models so the model can
+ * request actions via typed function calls instead of fragile `ACTION:{...}`
+ * prompt parsing. The text-based ACTION format remains as a fallback for
+ * backends that cannot emit function calls (e.g. older on-device models).
+ *
+ * Parameter schemas intentionally stay permissive (mostly strings) because
+ * [com.copilot.android.agent.device.DeviceActionExecutor] already parses and
+ * validates stringly-typed args.
+ */
+object AgentToolDeclarations {
+
+    /** All agent-facing function declarations, in prompt order. */
+    val declarations: List<FunctionDeclaration> = listOf(
+        // ---- System settings ----
+        fn("setWifi", "Turn Wi-Fi on or off (opens system panel on modern Android).",
+            "enabled" to Schema.boolean("true to enable, false to disable"), required = setOf("enabled")),
+        fn("setBluetooth", "Turn Bluetooth on or off (opens system settings).",
+            "enabled" to Schema.boolean("true to enable, false to disable"), required = setOf("enabled")),
+        fn("setBrightness", "Set screen brightness.",
+            "level" to Schema.integer("Brightness percentage 0-100"), required = setOf("level")),
+        fn("setDoNotDisturb", "Enable or disable Do Not Disturb.",
+            "enabled" to Schema.boolean("true to enable DND"), required = setOf("enabled")),
+        fn("setAirplaneMode", "Open Airplane Mode settings to toggle it.",
+            "enabled" to Schema.boolean("true for on, false for off"), required = setOf("enabled")),
+        fn("setRingerMode", "Set the phone ringer mode.",
+            "mode" to Schema.enumeration(listOf("SILENT", "VIBRATE", "NORMAL"), "Desired ringer mode"),
+            required = setOf("mode")),
+        fn("setVolume", "Set media/stream volume.",
+            "level" to Schema.integer("Volume percentage 0-100"),
+            "stream" to Schema.enumeration(
+                listOf("MUSIC", "RING", "NOTIFICATION", "ALARM", "CALL"),
+                "Audio stream to adjust",
+            ),
+            required = setOf("level")),
+        fn("launchApp", "Launch an installed app by package name or app label.",
+            "packageName" to Schema.string("Android package name, e.g. com.spotify.music"),
+            "appName" to Schema.string("Human-readable app name if package is unknown"),
+            required = emptySet()),
+        fn("findApp", "Search installed apps by name. Returns matching labels and package names.",
+            "query" to Schema.string("App name or partial name to search for"), required = setOf("query")),
+        fn("startCopilotService", "Start Copilot's own foreground service.", required = emptySet()),
+        fn("stopCopilotService", "Stop Copilot's own foreground service.", required = emptySet()),
+
+        // ---- On-screen interaction ----
+        fn("clickText", "Click a UI element identified by its visible text.",
+            "text" to Schema.string("Visible text of the element to click"), required = setOf("text")),
+        fn("clickElement", "Click a UI element by text, content description, or view id.",
+            "text" to Schema.string("Visible text of the element"),
+            "contentDescription" to Schema.string("Content description of the element"),
+            "viewId" to Schema.string("Fully-qualified view resource id"), required = emptySet()),
+        fn("typeText", "Type text into the currently focused input field.",
+            "text" to Schema.string("Text to type"), required = setOf("text")),
+        fn("pressBack", "Press the system Back button.", required = emptySet()),
+        fn("pressHome", "Press the system Home button.", required = emptySet()),
+        fn("pressRecents", "Open the system recents/overview screen.", required = emptySet()),
+        fn("scrollDown", "Scroll the current screen down.", required = emptySet()),
+        fn("scrollUp", "Scroll the current screen up.", required = emptySet()),
+
+        // ---- Contacts / calls / SMS ----
+        fn("searchContacts", "Search device contacts by name.",
+            "query" to Schema.string("Name or partial name to search for"), required = setOf("query")),
+        fn("makeCall", "Place a phone call to a number or contact name.",
+            "phoneNumber" to Schema.string("Phone number or contact name"),
+            "subscriptionId" to Schema.integer("SIM subscription id when multiple SIMs exist"),
+            required = setOf("phoneNumber")),
+        fn("sendSms", "Send an SMS to a number or contact name.",
+            "phoneNumber" to Schema.string("Phone number or contact name"),
+            "message" to Schema.string("Message body"),
+            "subscriptionId" to Schema.integer("SIM subscription id when multiple SIMs exist"),
+            required = setOf("phoneNumber", "message")),
+        fn("getAvailableSims", "List available SIM cards and their subscription ids.", required = emptySet()),
+
+        // ---- Media ----
+        fn("play", "Resume media playback.", required = emptySet()),
+        fn("pause", "Pause media playback.", required = emptySet()),
+        fn("skipNext", "Skip to the next media track.", required = emptySet()),
+        fn("skipPrevious", "Skip to the previous media track.", required = emptySet()),
+        fn("getPlayingInfo", "Get info about the currently playing media.", required = emptySet()),
+
+        // ---- Notifications ----
+        fn("readNotifications", "Read recent notifications.", required = emptySet()),
+        fn("dismissNotification", "Dismiss a notification by key.",
+            "key" to Schema.string("Notification key from readNotifications"), required = setOf("key")),
+        fn("replyToNotification", "Reply to a notification that supports inline reply.",
+            "key" to Schema.string("Notification key"),
+            "reply" to Schema.string("Reply text"), required = setOf("key", "reply")),
+        fn("undoLast", "Undo the last reversible device change.", required = emptySet()),
+
+        // ---- Content enrichment ----
+        fn("describeScreen", "Describe what is currently on screen.", required = emptySet()),
+        fn("proofreadText", "Proofread text for grammar and spelling.",
+            "text" to Schema.string("Text to proofread"), required = setOf("text")),
+        fn("summariseText", "Summarise or transform a piece of text.",
+            "text" to Schema.string("Text to process"),
+            "instruction" to Schema.string("How to process it, e.g. 'Summarise in 3 bullets'"),
+            required = setOf("text")),
+
+        // ---- Web grounding ----
+        fn("webSearch", "Search the web for current information.",
+            "query" to Schema.string("Search query"), required = setOf("query")),
+        fn("readWebPage", "Fetch and summarise a web page by URL.",
+            "url" to Schema.string("http(s) URL to read"), required = setOf("url")),
+
+        // ---- Device info ----
+        fn("getDeviceInfo", "Get device model, manufacturer and Android version.", required = emptySet()),
+        fn("getBatteryStatus", "Get battery level, charging state and health.", required = emptySet()),
+        fn("getNetworkStatus", "Get Wi-Fi/mobile connectivity status.", required = emptySet()),
+        fn("getStorageStatus", "Get internal storage usage.", required = emptySet()),
+        fn("getCurrentDateTime", "Get the current date and time.", required = emptySet()),
+        fn("copyToClipboard", "Copy text to the clipboard.",
+            "text" to Schema.string("Text to copy"), required = setOf("text")),
+        fn("getClipboardText", "Read the current clipboard text.", required = emptySet()),
+        fn("vibrateDevice", "Vibrate the device.",
+            "durationMs" to Schema.integer("Vibration duration in milliseconds"), required = emptySet()),
+        fn("getCurrentLocation", "Get the device's current location.", required = emptySet()),
+
+        // ---- Workflows ----
+        fn("listWorkflows", "List saved workflows and their trigger phrases.", required = emptySet()),
+        fn("saveWorkflow", "Save a named sequence of device actions as a replayable workflow.",
+            "name" to Schema.string("Workflow name"),
+            "triggerPhrase" to Schema.string("Spoken phrase that triggers this workflow"),
+            "stepsJson" to Schema.string(
+                "JSON array of {\"toolName\":\"...\",\"args\":{...},\"description\":\"...\"} steps"
+            ),
+            required = setOf("name", "triggerPhrase", "stepsJson")),
+        fn("runWorkflow", "Run a saved workflow by name after user confirmation.",
+            "name" to Schema.string("Workflow name"), required = setOf("name")),
+        fn("deleteWorkflow", "Delete a saved workflow by name.",
+            "name" to Schema.string("Workflow name"), required = setOf("name")),
+        fn("startWorkflowRecording", "Start recording device actions into a new workflow.",
+            "name" to Schema.string("Name for the workflow being recorded"), required = setOf("name")),
+        fn("stopWorkflowRecording", "Stop recording and save the workflow.",
+            "triggerPhrase" to Schema.string("Spoken phrase that should trigger the saved workflow"),
+            required = setOf("triggerPhrase")),
+
+        // ---- Agent meta-tools ----
+        fn("reportProgress", "Report multi-step plan progress to the user interface.",
+            "goal" to Schema.string("Short description of the overall goal"),
+            "step" to Schema.integer("Current step number (1-based)"),
+            "total" to Schema.integer("Total number of steps"),
+            required = setOf("goal", "step", "total")),
+        fn("rememberFact", "Explicitly save a fact or preference to long-term memory.",
+            "fact" to Schema.string("The fact to remember, e.g. 'User prefers dark mode'"),
+            required = setOf("fact")),
+        fn("forgetFact", "Delete long-term memories matching a query.",
+            "query" to Schema.string("Keywords matching the memories to forget"),
+            required = setOf("query")),
+    )
+
+    /** Tool names that the [com.copilot.android.agent.orchestrator.AgentRunner] handles itself. */
+    val AGENT_ONLY_TOOLS: Set<String> = setOf(
+        "reportProgress",
+        "rememberFact",
+        "forgetFact",
+        "listWorkflows",
+        "saveWorkflow",
+        "runWorkflow",
+        "deleteWorkflow",
+        "startWorkflowRecording",
+        "stopWorkflowRecording",
+    )
+
+    private fun fn(
+        name: String,
+        description: String,
+        vararg params: Pair<String, Schema>,
+        required: Set<String> = emptySet(),
+    ): FunctionDeclaration {
+        val paramMap = params.toMap()
+        val optional = paramMap.keys - required
+        return FunctionDeclaration(
+            name = name,
+            description = description,
+            parameters = paramMap,
+            optionalParameters = optional.toList(),
+        )
+    }
+}

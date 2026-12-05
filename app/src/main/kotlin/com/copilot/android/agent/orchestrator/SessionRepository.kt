@@ -15,14 +15,13 @@ import javax.inject.Singleton
 /**
  * Persists conversation session history to a local JSON file.
  *
- * In a full ADK 1.0 integration this would use the Room-backed
- * [SessionService] provided by the ADK Android artifact. The file-based
- * approach here is a lightweight alternative that keeps ADK as the
- * agent orchestration layer while keeping session storage simple and
- * easy to test without the full ADK runtime.
+ * Despite the legacy name this is intentionally file-backed, not Room-backed:
+ * sessions are append-mostly blobs that are cheap to rewrite wholesale and do
+ * not need relational queries. Renamed from `RoomSessionRepository` to stop
+ * implying a Room dependency that does not exist.
  */
 @Singleton
-class RoomSessionRepository @Inject constructor(
+class SessionRepository @Inject constructor(
     @ApplicationContext private val context: Context,
 ) {
     private val sessionsDir = File(context.filesDir, "sessions").also { it.mkdirs() }
@@ -39,9 +38,21 @@ class RoomSessionRepository @Inject constructor(
                 })
             }
             File(sessionsDir, "$sessionId.json").writeText(json.toString())
+            pruneOldSessions()
         } catch (e: Exception) {
             Timber.e(e, "Failed to save session %s", sessionId)
         }
+    }
+
+    /** Keeps only the [MAX_SESSION_FILES] most recently modified session files. */
+    private fun pruneOldSessions() {
+        val files = sessionsDir.listFiles { f -> f.extension == "json" } ?: return
+        if (files.size <= MAX_SESSION_FILES) return
+        files.sortedByDescending { it.lastModified() }
+            .drop(MAX_SESSION_FILES)
+            .forEach { file ->
+                if (file.delete()) Timber.d("Pruned old session file %s", file.name)
+            }
     }
 
     suspend fun loadSession(sessionId: String): List<ChatMessage> = withContext(Dispatchers.IO) {
@@ -66,5 +77,9 @@ class RoomSessionRepository @Inject constructor(
 
     suspend fun deleteSession(sessionId: String) = withContext(Dispatchers.IO) {
         File(sessionsDir, "$sessionId.json").delete()
+    }
+
+    private companion object {
+        const val MAX_SESSION_FILES = 30
     }
 }

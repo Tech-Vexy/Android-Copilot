@@ -94,11 +94,16 @@
         <service
             android:name=".service.CopilotService"
             android:exported="false"
-            android:foregroundServiceType="microphone|specialUse">
+            android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="AI assistant overlay service" />
         </service>
+
+        <service
+            android:name=".service.CopilotVoiceService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
 
         <!-- ======================================================
              ACCESSIBILITY SERVICE (screen reading + UI actions)

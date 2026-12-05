@@ -7,6 +7,7 @@ import com.copilot.android.core.AgentEvent
 import com.copilot.android.core.ChatMessage
 import com.copilot.android.core.InferenceSource
 import com.copilot.android.core.PendingAction
+import com.copilot.android.core.PendingChoice
 import com.copilot.android.core.tts.TtsManager
 import com.copilot.android.data.prefs.CopilotPreferences
 import com.copilot.android.voice.VoiceInputManager
@@ -22,7 +23,8 @@ import timber.log.Timber
 
 /**
  * ViewModel for the overlay chat panel.
- * Bridges user input (text + voice) → [AgentRunner] → chat message list & pending actions.
+ * Bridges user input (text + voice) → [AgentRunner] → chat message list,
+ * pending confirmations, disambiguation choices and plan progress.
  */
 class OverlayViewModel(
     private val agentRunner: AgentRunner,
@@ -47,7 +49,14 @@ class OverlayViewModel(
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val pendingActions: StateFlow<List<PendingAction>> = agentRunner.pendingActions
+    val pendingChoices: StateFlow<List<PendingChoice>> = agentRunner.pendingChoices
     val idleTimeoutSec: Flow<Int> = preferences.overlayIdleTimeoutSec
+
+    /** Latest model-reported plan progress ("step x/y — goal"), null when unknown. */
+    data class PlanProgress(val goal: String, val currentStep: Int, val totalSteps: Int)
+
+    private val _planProgress = MutableStateFlow<PlanProgress?>(null)
+    val planProgress: StateFlow<PlanProgress?> = _planProgress.asStateFlow()
 
     private val _isExpanded = MutableStateFlow(false)
     val isExpanded: StateFlow<Boolean> = _isExpanded.asStateFlow()
@@ -86,7 +95,6 @@ class OverlayViewModel(
         viewModelScope.launch {
             voiceInputManager.isListening.collect { listening ->
                 _isListening.value = listening
-                if (listening) expand()
             }
         }
     }
@@ -101,51 +109,13 @@ class OverlayViewModel(
 
         _isSending.value = true
         _errorMessage.value = null
+        _planProgress.value = null
         _inFlightUserMessage.value = ChatMessage(text = trimmed, fromUser = true)
         _streamingAgentMessage.value = ChatMessage(text = "", fromUser = false)
 
         viewModelScope.launch {
             try {
-                agentRunner.sendMessage(trimmed).collect { event ->
-                    when (event) {
-                        is AgentEvent.Token -> {
-                            val current = _streamingAgentMessage.value
-                            _streamingAgentMessage.value = (current ?: ChatMessage(text = "", fromUser = false))
-                                .let { it.copy(text = it.text + event.text) }
-                        }
-                        is AgentEvent.ResponseComplete -> {
-                            _inferenceSource.value = event.source
-                            _inFlightUserMessage.value = null
-                            _streamingAgentMessage.value = null
-                            if (event.fullText.isNotBlank()) {
-                                ttsManager.speakIfAuto(event.fullText)
-                            }
-                        }
-                        is AgentEvent.NeedsChoice -> {
-                            val choiceText = buildString {
-                                appendLine(event.question)
-                                event.options.forEachIndexed { i, opt ->
-                                    appendLine("${i + 1}. ${opt.label}${if (opt.detail.isNotBlank()) " — ${opt.detail}" else ""}")
-                                }
-                            }.trim()
-                            val current = _streamingAgentMessage.value
-                            _streamingAgentMessage.value = (current ?: ChatMessage(text = "", fromUser = false))
-                                .copy(text = choiceText)
-                        }
-                        is AgentEvent.NeedsConfirmation -> {
-                            // Confirmation cards are rendered directly from agentRunner.pendingActions.
-                            _inFlightUserMessage.value = null
-                            _streamingAgentMessage.value = null
-                        }
-                        is AgentEvent.Error -> {
-                            Timber.w("Agent error: %s", event.userMessage)
-                            _inFlightUserMessage.value = null
-                            _streamingAgentMessage.value = null
-                            _errorMessage.value = event.userMessage
-                        }
-                        is AgentEvent.ToolCall -> { /* Silent — result appended to ResponseComplete */ }
-                    }
-                }
+                collectAgentEvents(agentRunner.sendMessage(trimmed))
             } finally {
                 _inFlightUserMessage.value = null
                 _streamingAgentMessage.value = null
@@ -155,7 +125,35 @@ class OverlayViewModel(
     }
 
     fun confirmAction(actionId: String) {
-        agentRunner.confirmAction(actionId)
+        if (_isSending.value) return
+        _isSending.value = true
+        viewModelScope.launch {
+            try {
+                collectAgentEvents(agentRunner.confirmAction(actionId))
+            } finally {
+                _inFlightUserMessage.value = null
+                _streamingAgentMessage.value = null
+                _isSending.value = false
+            }
+        }
+    }
+
+    fun selectChoice(choiceId: String, optionId: String) {
+        if (_isSending.value) return
+        _isSending.value = true
+        viewModelScope.launch {
+            try {
+                collectAgentEvents(agentRunner.selectChoice(choiceId, optionId))
+            } finally {
+                _inFlightUserMessage.value = null
+                _streamingAgentMessage.value = null
+                _isSending.value = false
+            }
+        }
+    }
+
+    fun dismissChoice(choiceId: String) {
+        agentRunner.dismissChoice(choiceId)
     }
 
     fun rejectAction(actionId: String) {
@@ -164,6 +162,7 @@ class OverlayViewModel(
 
     fun startNewSession() {
         _errorMessage.value = null
+        _planProgress.value = null
         _inFlightUserMessage.value = null
         _streamingAgentMessage.value = null
         ttsManager.stop()
@@ -182,7 +181,6 @@ class OverlayViewModel(
         if (_isListening.value) {
             voiceInputManager.stopListening()
         } else {
-            expand()
             voiceInputManager.startListening()
         }
     }
@@ -193,5 +191,53 @@ class OverlayViewModel(
 
     fun collapse() {
         _isExpanded.value = false
+    }
+
+    // -----------------------------------------------------------------------
+    // Event collection
+    // -----------------------------------------------------------------------
+
+    private suspend fun collectAgentEvents(events: Flow<AgentEvent>) {
+        events.collect { event ->
+            when (event) {
+                is AgentEvent.Token -> {
+                    val current = _streamingAgentMessage.value
+                    _streamingAgentMessage.value = (current ?: ChatMessage(text = "", fromUser = false))
+                        .let { it.copy(text = it.text + event.text) }
+                }
+                is AgentEvent.ResponseComplete -> {
+                    _inferenceSource.value = event.source
+                    _inFlightUserMessage.value = null
+                    _streamingAgentMessage.value = null
+                    if (event.fullText.isNotBlank()) {
+                        ttsManager.speakIfAuto(event.fullText)
+                    }
+                }
+                is AgentEvent.NeedsChoice -> {
+                    // Options render from agentRunner.pendingChoices as tappable cards.
+                    _inFlightUserMessage.value = null
+                    _streamingAgentMessage.value = null
+                }
+                is AgentEvent.ProgressUpdate -> {
+                    _planProgress.value = PlanProgress(
+                        goal = event.goal,
+                        currentStep = event.currentStep,
+                        totalSteps = event.totalSteps,
+                    )
+                }
+                is AgentEvent.NeedsConfirmation -> {
+                    // Confirmation cards are rendered directly from agentRunner.pendingActions.
+                    _inFlightUserMessage.value = null
+                    _streamingAgentMessage.value = null
+                }
+                is AgentEvent.Error -> {
+                    Timber.w("Agent error: %s", event.userMessage)
+                    _inFlightUserMessage.value = null
+                    _streamingAgentMessage.value = null
+                    _errorMessage.value = event.userMessage
+                }
+                is AgentEvent.ToolCall -> { /* Silent — result appended to ResponseComplete */ }
+            }
+        }
     }
 }

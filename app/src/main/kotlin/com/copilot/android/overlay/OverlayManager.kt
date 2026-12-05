@@ -108,7 +108,9 @@ class OverlayManager @Inject constructor(
         PixelFormat.TRANSLUCENT,
     ).apply {
         gravity = Gravity.BOTTOM or Gravity.END
-        x = 48
+        // 16dp side margin — matches the bottom sheet's 32dp total inset so
+        // the expanded sheet sits symmetrically on any density.
+        x = (16 * context.resources.displayMetrics.density).roundToInt()
         y = 200
     }
 

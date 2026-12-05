@@ -1,11 +1,15 @@
 package com.copilot.android.voice
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import androidx.core.content.ContextCompat
+import com.copilot.android.service.CopilotVoiceService
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,15 +52,35 @@ class VoiceInputManager @Inject constructor(
     val partialTranscript: StateFlow<String> = _partialTranscript.asStateFlow()
 
     private var recognizer: SpeechRecognizer? = null
+    private var startRequested = false
 
     fun startListening() {
-        if (_isListening.value) return
+        if (startRequested || _isListening.value) return
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            Timber.w("Speech recognition cannot start without microphone permission")
+            return
+        }
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             Timber.w("SpeechRecognizer not available on this device")
             return
         }
+        startRequested = true
+        if (!CopilotVoiceService.start(context)) {
+            startRequested = false
+        }
+    }
 
-        recognizer?.destroy()
+    internal fun startListeningFromService() {
+        if (_isListening.value || recognizer != null) return
+        startRequested = true
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED || !SpeechRecognizer.isRecognitionAvailable(context)
+        ) {
+            finishCapture()
+            return
+        }
         recognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
             setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
@@ -74,14 +98,18 @@ class VoiceInputManager @Inject constructor(
                     _isListening.value = false
                     _partialTranscript.value = ""
                     Timber.w("STT error code: %d", error)
+                    finishCapture()
                 }
                 override fun onResults(results: Bundle?) {
                     _isListening.value = false
                     _partialTranscript.value = ""
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    val best = matches?.firstOrNull() ?: return
-                    Timber.d("STT result: %s", "[TRANSCRIPT]")
-                    _transcript.tryEmit(best)
+                    finishCapture()
+                    val best = matches?.firstOrNull()
+                    if (best != null) {
+                        Timber.d("STT result: %s", "[TRANSCRIPT]")
+                        _transcript.tryEmit(best)
+                    }
                 }
                 override fun onPartialResults(partialResults: Bundle?) {
                     // Fix #6: surface partial results so the UI can show live "listening…" text.
@@ -102,17 +130,40 @@ class VoiceInputManager @Inject constructor(
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
 
-        recognizer?.startListening(intent)
+        try {
+            recognizer?.startListening(intent)
+        } catch (e: Exception) {
+            Timber.w(e, "Speech recognition failed to start")
+            finishCapture()
+        }
     }
 
     fun stopListening() {
-        recognizer?.stopListening()
+        if (startRequested || _isListening.value) {
+            _isListening.value = false
+            _partialTranscript.value = ""
+            CopilotVoiceService.stop(context)
+        }
+    }
+
+    internal fun stopListeningFromService() {
+        recognizer?.destroy()
+        recognizer = null
+        startRequested = false
         _isListening.value = false
         _partialTranscript.value = ""
     }
 
     fun destroy() {
+        stopListeningFromService()
+    }
+
+    private fun finishCapture() {
+        _isListening.value = false
+        _partialTranscript.value = ""
         recognizer?.destroy()
         recognizer = null
+        startRequested = false
+        CopilotVoiceService.stop(context)
     }
 }

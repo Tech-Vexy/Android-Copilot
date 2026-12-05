@@ -1,8 +1,10 @@
 package com.copilot.android.voice
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.speech.SpeechRecognizer
+import androidx.core.content.ContextCompat
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
@@ -34,6 +36,9 @@ class VoiceInputManagerTest {
         // Mock SpeechRecognizer static availability + factory
         mockkStatic(SpeechRecognizer::class)
         every { SpeechRecognizer.isRecognitionAvailable(any()) } returns true
+        mockkStatic(ContextCompat::class)
+        every { ContextCompat.checkSelfPermission(any(), any()) } returns PackageManager.PERMISSION_GRANTED
+        every { ContextCompat.startForegroundService(any(), any()) } returns mockk()
 
         val recognizer = mockk<SpeechRecognizer>(relaxed = true)
         every { recognizer.setRecognitionListener(any()) } answers {
@@ -48,6 +53,7 @@ class VoiceInputManagerTest {
     @After
     fun tearDown() {
         unmockkStatic(SpeechRecognizer::class)
+        unmockkStatic(ContextCompat::class)
     }
 
     @Test
@@ -58,6 +64,7 @@ class VoiceInputManagerTest {
 
         // Simulate STT firing onResults
         manager.startListening()
+        manager.startListeningFromService()
         // Let the transcript collector start before the emit (SharedFlow has no replay)
         testScheduler.advanceUntilIdle()
         // User spoke
@@ -77,6 +84,7 @@ class VoiceInputManagerTest {
     @Test
     fun `isListening reflects STT lifecycle`() = runTest {
         manager.startListening()
+        manager.startListeningFromService()
         fakeListener.onReadyForSpeech(Bundle())
         assertTrue(manager.isListening.value)
 
@@ -87,6 +95,7 @@ class VoiceInputManagerTest {
     @Test
     fun `onError clears listening state`() = runTest {
         manager.startListening()
+        manager.startListeningFromService()
         fakeListener.onReadyForSpeech(Bundle())
         fakeListener.onError(SpeechRecognizer.ERROR_NO_MATCH)
         assertFalse(manager.isListening.value)
@@ -95,6 +104,7 @@ class VoiceInputManagerTest {
     @Test
     fun `stopListening resets state even if STT is mid-utterance`() = runTest {
         manager.startListening()
+        manager.startListeningFromService()
         fakeListener.onReadyForSpeech(Bundle())
         manager.stopListening()
         assertFalse(manager.isListening.value)

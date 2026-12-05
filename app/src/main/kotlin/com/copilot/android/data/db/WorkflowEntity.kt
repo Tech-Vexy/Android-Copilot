@@ -35,9 +35,6 @@ interface WorkflowDao {
     @Query("SELECT * FROM workflows WHERE lower(name) = lower(:name) LIMIT 1")
     suspend fun findByName(name: String): WorkflowEntity?
 
-    @Query("SELECT * FROM workflows WHERE lower(trigger_phrase) LIKE '%' || lower(:phrase) || '%' LIMIT 3")
-    suspend fun findByTrigger(phrase: String): List<WorkflowEntity>
-
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(workflow: WorkflowEntity)
 

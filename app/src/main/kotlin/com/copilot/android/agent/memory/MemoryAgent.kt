@@ -118,11 +118,55 @@ $transcript
     // -----------------------------------------------------------------------
 
     suspend fun getMemoriesForPrompt(query: String? = null, topK: Int = 20): List<MemoryEntity> {
-        return if (query != null) {
-            memoryDao.search(query, topK)
+        if (query.isNullOrBlank()) return memoryDao.getTopK(topK)
+        val matches = memoryDao.search(query, topK)
+        return matches.ifEmpty { memoryDao.getTopK(topK) }
+    }
+
+    // -----------------------------------------------------------------------
+    // Explicit remember / forget (agent tools)
+    // -----------------------------------------------------------------------
+
+    /**
+     * Stores a user-supplied fact verbatim. The key is derived from the first
+     * few significant words so repeat remembers update rather than duplicate.
+     */
+    suspend fun rememberFact(fact: String, category: String = "general"): String {
+        val trimmed = fact.trim()
+        if (trimmed.isEmpty()) return "Nothing to remember"
+        val key = trimmed.lowercase()
+            .split(Regex("\\W+"))
+            .filter { it.length > 2 }
+            .take(4)
+            .joinToString("_")
+            .ifBlank { "note_${System.currentTimeMillis()}" }
+        val now = System.currentTimeMillis()
+        val existing = memoryDao.findByKey(category, key)
+        if (existing != null) {
+            memoryDao.update(existing.copy(value = trimmed, summary = trimmed.take(140), updatedAt = now))
         } else {
-            memoryDao.getTopK(topK)
+            memoryDao.insert(MemoryEntity(
+                id = UUID.randomUUID().toString(),
+                category = category,
+                key = key,
+                value = trimmed,
+                summary = trimmed.take(140),
+                updatedAt = now,
+            ))
         }
+        Timber.i("rememberFact stored: %s", key)
+        return "Remembered: $trimmed"
+    }
+
+    /** Deletes all memories whose summary/value matches [query]. Returns a human summary. */
+    suspend fun forgetFacts(query: String): String {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return "Nothing to forget"
+        val matches = memoryDao.search(trimmed, 50)
+        if (matches.isEmpty()) return "No memories matched '$trimmed'"
+        matches.forEach { memoryDao.delete(it) }
+        Timber.i("forgetFacts removed %d memories for '%s'", matches.size, trimmed)
+        return "Forgot ${matches.size} memor${if (matches.size == 1) "y" else "ies"} matching '$trimmed'"
     }
 
     // -----------------------------------------------------------------------

@@ -6,9 +6,14 @@ interaction, and tools for common device actions.
 ## Features
 
 - Floating assistant bubble and chat interface.
-- Voice input and text-to-speech responses.
+- Voice input via Android `SpeechRecognizer` and text-to-speech responses;
+  Gemini Live sessions are not enabled.
 - Hybrid Gemini inference: prefers on-device Gemini Nano when available and can
   fall back to cloud inference. Web search and URL reading use cloud tools.
+- Model routing uses Gemini 4 Neon for streamed chat, Gemini 3.8 Flash for
+  one-shot and grounded requests, and Gemini 4 Hydrogen for screen interaction
+  and screenshot interpretation through the app's existing accessibility tools
+  and their confirmation safeguards.
 - Device actions such as launching apps, interacting with the focused text field,
   controlling supported settings, and managing notifications.
 - Contact, call, SMS, and media actions where supported and permitted.
@@ -24,12 +29,15 @@ background service—not services owned by other apps.
 - Android Studio or another Android development environment with JDK 17.
 - Android SDK 36 (the app compiles with SDK 36, targets SDK 35, and supports
   Android 8.0 / API 26 and later).
-- A Firebase project configured for Firebase AI Logic for model-backed features.
+- A Firebase project configured for Firebase AI Logic with the Agent Platform
+  Gemini API backend (formerly Vertex AI), not the Gemini Developer API through
+  Google AI Studio.
 
 ## Configure and run
 
 1. Register an Android app with application ID `com.copilot.android` in your
-   Firebase project and enable Firebase AI Logic.
+   Firebase project and enable Firebase AI Logic with the Agent Platform Gemini
+   API backend (formerly Vertex AI).
 2. Download that app's `google-services.json` into `app/google-services.json`.
    This file is ignored by Git; do not commit it.
 3. Build and install a debug APK:
@@ -59,6 +67,15 @@ codes. Screens marked secure by Android are not captured or inspected.
 Inference may use a cloud Gemini model when on-device inference is unavailable;
 web search and URL reading use cloud services. Avoid sending credentials or
 other sensitive information to the assistant.
+
+## Background reliability
+
+The overlay runs in a sticky foreground service and is requested again after
+device boot when overlay access is available. Voice capture uses a separate
+microphone foreground service only while processing a user-requested voice
+command, so the boot-started overlay service does not claim microphone access.
+Android may still stop an app under memory pressure, and users' force-stop or
+device-specific battery controls cannot be overridden by an ordinary app.
 
 ## Tests and CI
 

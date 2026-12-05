@@ -260,8 +260,11 @@ class SystemSettingsTools @Inject constructor(
                         "Overlay permission is required to start Copilot's background service"
                     )
                 }
-                CopilotService.start(context)
-                ActionResult.Success("Copilot background service start requested")
+                if (CopilotService.start(context)) {
+                    ActionResult.Success("Copilot background service start requested")
+                } else {
+                    ActionResult.Failure("System refused to start Copilot's background service")
+                }
             } else {
                 CopilotService.stop(context)
                 ActionResult.Success("Copilot background service stop requested")
@@ -271,6 +274,10 @@ class SystemSettingsTools @Inject constructor(
             ActionResult.Failure("Could not ${if (running) "start" else "stop"} Copilot's service: ${e.message}")
         }
     }
+
+    /** True when [packageName] is an installed app with a launchable activity. */
+    fun isInstalledPackage(packageName: String): Boolean =
+        context.packageManager.getLaunchIntentForPackage(packageName) != null
 
     /** Fuzzy app search by label — returns matching package names. */
     fun findAppByName(query: String): List<AppInfo> {

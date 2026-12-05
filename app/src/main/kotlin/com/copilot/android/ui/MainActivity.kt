@@ -18,6 +18,7 @@ import com.copilot.android.ui.screens.HomeScreen
 import com.copilot.android.ui.screens.WorkflowsMemoryScreen
 import com.copilot.android.ui.settings.SettingsScreen
 import com.copilot.android.ui.theme.AndroidCopilotTheme
+import com.copilot.android.voice.VoiceInputManager
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -26,6 +27,9 @@ class MainActivity : ComponentActivity() {
 
     @Inject
     lateinit var preferences: CopilotPreferences
+
+    @Inject
+    lateinit var voiceInputManager: VoiceInputManager
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -67,6 +71,7 @@ class MainActivity : ComponentActivity() {
                                 onNavigateSettings = { navController.navigate("settings") },
                                 onNavigateWorkflowsMemory = { navController.navigate("workflows_memory") },
                                 onNavigateDebug = { navController.navigate("debug") },
+                                voiceInputManager = voiceInputManager,
                             )
                         }
                         composable("workflows_memory") {

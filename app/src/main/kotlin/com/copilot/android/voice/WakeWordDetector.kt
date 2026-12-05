@@ -1,43 +1,189 @@
 package com.copilot.android.voice
 
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import com.copilot.android.data.prefs.CopilotPreferences
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import timber.log.Timber
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
  * On-device wake word detection ("Hey Copilot").
  *
- * When the trigger phrase is detected it should call
- * [VoiceInputManager.startListening].
+ * Uses [SpeechRecognizer] in a continuous partial-results loop: every
+ * hypothesis is checked against [WAKE_WORD_REGEX] on-device — no audio leaves
+ * the device and no extra model dependency is required. When the phrase is
+ * heard the detector releases the microphone and delegates to
+ * [VoiceInputManager.startListening] for the actual command; when voice
+ * capture ends, detection resumes automatically (driven by the combined
+ * `wakeWordEnabled && !isListening` state).
  *
- * Status: stub. No wake-word model/runtime is bundled yet, so detection is a
- * no-op. To enable it, integrate an on-device engine (e.g. Android SpeechRecognizer
- * hotword API, PicoVoice Porcupine, or the ML Kit keyword spotting API) and invoke
- * [VoiceInputManager.startListening] when the trigger score crosses the threshold.
- *
- * [isAvailable] is intentionally `false` until an engine is integrated. The Settings
- * screen reads this value to show the toggle as disabled with an explanatory note,
- * preventing user confusion about why "Hey Copilot" does not work.
+ * Trade-off vs. a dedicated hotword engine (Porcupine/ML Kit): SpeechRecognizer
+ * restarts cost a few hundred ms of latency and keep the recognizer warm, so
+ * battery use is higher than a purpose-built VAD pipeline — but it needs no
+ * bundled model and works on every device with a speech recognizer.
  */
 @Singleton
-class WakeWordDetector @Inject constructor() {
+class WakeWordDetector @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val voiceInputManager: VoiceInputManager,
+    private val preferences: CopilotPreferences,
+) {
 
-    /**
-     * Whether a wake-word engine is actually bundled and functional.
-     * Set to `true` once a real model/engine is integrated.
-     */
-    val isAvailable: Boolean = false
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val handler = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var recognizer: SpeechRecognizer? = null
+
+    @Volatile
+    private var active = false
+
+    /** Whether a speech recognizer is available on this device. */
+    val isAvailable: Boolean
+        get() = SpeechRecognizer.isRecognitionAvailable(context)
 
     fun start() {
         if (!isAvailable) {
-            Timber.i("WakeWordDetector: no engine bundled — wake word is inactive")
+            Timber.i("WakeWordDetector: no speech recognizer — wake word is inactive")
             return
         }
-        Timber.i("WakeWordDetector: start")
+        scope.launch {
+            combine(
+                preferences.isWakeWordEnabled,
+                voiceInputManager.isListening,
+            ) { enabled, listening -> enabled && !listening }
+                .distinctUntilChanged()
+                .collect { shouldListen ->
+                    if (shouldListen) {
+                        active = true
+                        startRecognition()
+                    } else {
+                        stopRecognition()
+                    }
+                }
+        }
+        Timber.i("WakeWordDetector: started")
     }
 
     fun stop() {
-        if (!isAvailable) return
-        Timber.i("WakeWordDetector: stop")
+        active = false
+        scope.cancel()
+        handler.removeCallbacksAndMessages(null)
+        destroyRecognizer()
+        Timber.i("WakeWordDetector: stopped")
+    }
+
+    // -----------------------------------------------------------------------
+    // Recognition loop
+    // -----------------------------------------------------------------------
+
+    private fun startRecognition() {
+        if (!active || recognizer != null) return
+        if (!SpeechRecognizer.isRecognitionAvailable(context) ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            active = false
+            return
+        }
+
+        val sr = SpeechRecognizer.createSpeechRecognizer(context)
+        recognizer = sr
+        sr.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: android.os.Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onEvent(eventType: Int, params: android.os.Bundle?) {}
+
+            override fun onPartialResults(partialResults: android.os.Bundle?) {
+                val text = partialResults
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                    ?: return
+                if (WAKE_WORD_REGEX.containsMatchIn(text)) {
+                    Timber.i("Wake word detected")
+                    stopRecognition()
+                    voiceInputManager.startListening()
+                }
+            }
+
+            override fun onResults(results: android.os.Bundle?) {
+                // No wake word in the final result — keep listening.
+                restartRecognition()
+            }
+
+            override fun onError(error: Int) {
+                // ERROR_NO_MATCH / ERROR_SPEECH_TIMEOUT are routine end-of-utterance
+                // signals; restart after a short pause. Client/permission errors
+                // also retry — the setting toggle is the kill switch.
+                restartRecognition(delayMs = RESTART_DELAY_MS)
+            }
+        })
+
+        try {
+            sr.startListening(recognitionIntent())
+        } catch (e: Exception) {
+            Timber.w(e, "Wake word recognition failed to start")
+            restartRecognition(delayMs = RESTART_DELAY_MS)
+        }
+    }
+
+    private fun restartRecognition(delayMs: Long = 0L) {
+        destroyRecognizer()
+        if (!active) return
+        if (delayMs <= 0L) {
+            startRecognition()
+        } else {
+            handler.postDelayed({ startRecognition() }, delayMs)
+        }
+    }
+
+    private fun stopRecognition() {
+        active = false
+        handler.removeCallbacksAndMessages(null)
+        destroyRecognizer()
+    }
+
+    private fun destroyRecognizer() {
+        recognizer?.let {
+            runCatching { it.stopListening() }
+            runCatching { it.destroy() }
+        }
+        recognizer = null
+    }
+
+    private fun recognitionIntent(): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, SILENCE_TIMEOUT_MS)
+        putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, SILENCE_TIMEOUT_MS)
+    }
+
+    private companion object {
+        val WAKE_WORD_REGEX = Regex("""(?i)\b(?:hey|ok|okay|hi)\s+copilot\b""")
+        const val RESTART_DELAY_MS = 400L
+        const val SILENCE_TIMEOUT_MS = 4000L
     }
 }

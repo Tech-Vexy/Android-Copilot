@@ -33,6 +33,8 @@ fun DebugScreen(
     val results by viewModel.results.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val lastSource by viewModel.lastSource.collectAsState()
+    val toolStats by viewModel.toolStats.collectAsState()
+    var showToolStats by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
@@ -71,6 +73,31 @@ fun DebugScreen(
                     InferenceSource.UNAVAILABLE -> "✗ Inference unavailable" to MaterialTheme.colorScheme.error
                 }
                 Text(label, color = color, style = MaterialTheme.typography.labelSmall)
+            }
+
+            if (toolStats.isNotEmpty()) {
+                TextButton(onClick = { showToolStats = !showToolStats }) {
+                    Text(
+                        if (showToolStats) "Hide tool telemetry (${toolStats.size})"
+                        else "Show tool telemetry (${toolStats.size})"
+                    )
+                }
+                if (showToolStats) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        shape = MaterialTheme.shapes.medium,
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            toolStats.forEach { stat ->
+                                Text(
+                                    text = "${stat.toolName}: ${stat.successes}/${stat.total} ok " +
+                                        "(${(stat.successRate * 100).toInt()}%)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             if (results.isEmpty() && !isLoading) {

@@ -2,6 +2,7 @@ package com.copilot.android.agent.orchestrator
 
 import com.copilot.android.agent.device.ActionResult
 import com.copilot.android.agent.device.DeviceActionExecutor
+import com.copilot.android.agent.device.Disambiguation
 import com.copilot.android.agent.memory.MemoryAgent
 import com.copilot.android.agent.workflow.StepResult
 import com.copilot.android.agent.workflow.WorkflowAgent
@@ -14,7 +15,6 @@ import com.copilot.android.core.context.DeviceContextSnapshot
 import com.copilot.android.core.inference.FakeInferenceEngine
 import com.copilot.android.core.inference.InferenceEngine
 import com.copilot.android.core.inference.InferenceResult
-import com.copilot.android.data.db.MemoryDao
 import com.copilot.android.data.db.WorkflowEntity
 import com.copilot.android.data.prefs.CopilotPreferences
 import io.mockk.coEvery
@@ -38,8 +38,7 @@ class AgentRunnerTest {
     private lateinit var engine: FakeInferenceEngine
     private lateinit var contextProvider: DeviceContextProvider
     private lateinit var snapshotState: MutableStateFlow<DeviceContextSnapshot>
-    private lateinit var sessionRepo: RoomSessionRepository
-    private lateinit var memoryDao: MemoryDao
+    private lateinit var sessionRepo: SessionRepository
     private lateinit var preferences: CopilotPreferences
     private lateinit var actionExecutor: DeviceActionExecutor
     private lateinit var memoryAgent: MemoryAgent
@@ -60,10 +59,6 @@ class AgentRunnerTest {
             coEvery { saveSession(any(), any()) } returns Unit
         }
 
-        memoryDao = mockk {
-            coEvery { getTopK(any()) } returns emptyList()
-        }
-
         preferences = mockk {
             every { currentSessionId } returns flowOf("test-session")
             coEvery { setCurrentSessionId(any()) } returns mockk()
@@ -73,13 +68,20 @@ class AgentRunnerTest {
             every { isKnownTool(any()) } returns true
             every { riskFor(any()) } returns RiskTier.SAFE
             coEvery { execute(any(), any()) } returns ActionResult.Success("done")
+            coEvery { disambiguate(any(), any()) } answers { Disambiguation.Ready(secondArg()) }
         }
 
         memoryAgent = mockk {
             coEvery { distilSessionFacts(any(), any()) } returns emptyList()
+            coEvery { getMemoriesForPrompt(any(), any()) } returns emptyList()
+            coEvery { rememberFact(any()) } returns "Remembered"
+            coEvery { forgetFacts(any()) } returns "Forgot"
         }
 
-        workflowAgent = mockk(relaxed = true)
+        workflowAgent = mockk(relaxed = true) {
+            // Relaxed mocks return a chained mock for nullable types — force null.
+            coEvery { matchTrigger(any()) } returns null
+        }
 
         runner = buildRunner(engine)
     }
@@ -88,7 +90,6 @@ class AgentRunnerTest {
         inferenceEngine = e,
         contextProvider = contextProvider,
         sessionRepository = sessionRepo,
-        memoryDao = memoryDao,
         preferences = preferences,
         actionExecutor = actionExecutor,
         memoryAgent = memoryAgent,
@@ -128,13 +129,39 @@ class AgentRunnerTest {
     }
 
     @Test
+    fun `screen interaction messages use computer use model and ordinary chat uses chat model`() = runTest {
+        runner.sendMessage("Tap the Continue button").toList()
+
+        assertEquals(1, engine.computerUseStreamCalls)
+        assertEquals(0, engine.streamCalls)
+
+        runner.sendMessage("Explain what an Android activity is").toList()
+
+        assertEquals(1, engine.computerUseStreamCalls)
+        assertEquals(1, engine.streamCalls)
+    }
+
+    @Test
+    fun `computer use follow-up remains routed to computer use model`() = runTest {
+        val actionEngine = FakeInferenceEngine(
+            scriptedResponse = "ACTION:{\"tool\":\"clickText\",\"args\":{\"text\":\"Continue\"}}",
+            latencyMs = 0,
+        )
+        val actionRunner = buildRunner(actionEngine)
+
+        actionRunner.sendMessage("Tap Continue").toList()
+
+        assertEquals(2, actionEngine.computerUseStreamCalls)
+        assertEquals(0, actionEngine.streamCalls)
+    }
+
+    @Test
     fun `inference engine failure emits AgentEvent Error`() = runTest {
         val failingEngine = com.copilot.android.core.inference.FailingOnDeviceFake("ok")
         val failRunner = AgentRunner(
             inferenceEngine = failingEngine,
             contextProvider = contextProvider,
             sessionRepository = sessionRepo,
-            memoryDao = memoryDao,
             preferences = preferences,
             actionExecutor = actionExecutor,
             memoryAgent = memoryAgent,
@@ -269,7 +296,7 @@ class AgentRunnerTest {
         r.sendMessage("call mum").toList()
 
         val actionId = r.pendingActions.value.first().id
-        r.confirmAction(actionId)
+        r.confirmAction(actionId).toList()
 
         coVerify(timeout = 2000) { actionExecutor.execute("makeCall", mapOf("phoneNumber" to "+15551234")) }
         coVerify(timeout = 2000) { sessionRepo.saveSession(eq("test-session"), any()) }
@@ -308,7 +335,9 @@ class AgentRunnerTest {
         r.sendMessage("yes").toList()
 
         coVerify(timeout = 2000) { actionExecutor.execute("makeCall", any()) }
-        assertEquals(streamCallsBefore, riskyEngine.streamCalls) // no inference call
+        // "yes" itself needs no inference, but the resumed observe–act loop
+        // makes one follow-up call to verify/continue the plan.
+        assertEquals(streamCallsBefore + 1, riskyEngine.streamCalls)
     }
 
     @Test
@@ -365,7 +394,7 @@ class AgentRunnerTest {
             listOf(StepResult.Success("done")),
         )
 
-        r.confirmAction(actionId)
+        r.confirmAction(actionId).toList()
 
         coVerify(timeout = 2000) { workflowAgent.runWorkflowByName("Routine") }
         coVerify(timeout = 2000) { sessionRepo.saveSession(eq("test-session"), any()) }
@@ -380,7 +409,6 @@ class AgentRunnerTest {
             inferenceEngine = engine,
             contextProvider = contextProvider,
             sessionRepository = sessionRepo,
-            memoryDao = memoryDao,
             preferences = preferences,
             actionExecutor = actionExecutor,
             memoryAgent = memoryAgent,

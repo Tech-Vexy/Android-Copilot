@@ -35,7 +35,6 @@ class CopilotPreferences @Inject constructor(
         val OVERLAY_LOCKED = booleanPreferencesKey("overlay_locked")
         val OVERLAY_IDLE_TIMEOUT_SEC = intPreferencesKey("overlay_idle_timeout_sec")
         val THEME = stringPreferencesKey("theme") // "system", "light", "dark"
-        val AUTONOMY_LEVEL = stringPreferencesKey("autonomy_level") // future: "confirm_all", "risk_tiered"
         val CURRENT_SESSION_ID = stringPreferencesKey("current_session_id")
         val PROTECTED_PACKAGES = stringSetPreferencesKey("protected_packages")
     }

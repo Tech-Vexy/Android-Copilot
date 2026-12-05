@@ -1,19 +1,15 @@
 package com.copilot.android.service
 
-import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
-import androidx.core.content.ContextCompat
 import com.copilot.android.CopilotApplication
 import com.copilot.android.R
 import com.copilot.android.core.context.DeviceContextProvider
@@ -55,22 +51,7 @@ class CopilotService : Service() {
     }
 
     private fun startForegroundCompat() {
-        val foregroundTypes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val hasMic = ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.RECORD_AUDIO,
-            ) == PackageManager.PERMISSION_GRANTED
-            if (hasMic) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            } else {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-            }
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-        } else {
-            0
-        }
+        val foregroundTypes = CopilotForegroundServiceTypes.assistant(Build.VERSION.SDK_INT)
         ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), foregroundTypes)
     }
 
@@ -132,9 +113,17 @@ class CopilotService : Service() {
         const val ACTION_SHOW_OVERLAY = "com.copilot.android.SHOW_OVERLAY"
         const val ACTION_HIDE_OVERLAY = "com.copilot.android.HIDE_OVERLAY"
 
-        fun start(context: Context) {
-            val intent = Intent(context, CopilotService::class.java)
-            context.startForegroundService(intent)
+        /**
+         * Starts the foreground service. Returns false when the platform
+         * refuses the start (e.g. background FGS-start restrictions on
+         * Android 12+, or the service failing to reach foreground state).
+         */
+        fun start(context: Context): Boolean = try {
+            context.startForegroundService(Intent(context, CopilotService::class.java))
+            true
+        } catch (e: Exception) {
+            Timber.w(e, "Could not start CopilotService")
+            false
         }
 
         fun stop(context: Context) {
