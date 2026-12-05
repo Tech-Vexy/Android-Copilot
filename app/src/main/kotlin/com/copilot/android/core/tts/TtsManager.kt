@@ -247,7 +247,7 @@ class TtsManager @Inject constructor(
         } else {
             val text = bufferedText.ifBlank { fullText }
             if (text.isNotBlank() && requestGeneration == speechRequestGeneration) {
-                speakWithPlatformTts(text, requestGeneration)
+                scope.launch { speakWithPlatformTts(text, requestGeneration) }
             } else {
                 finishUtterance(PHONON_UTTERANCE_ID)
             }
