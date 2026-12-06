@@ -22,7 +22,10 @@ object SpeechSanitizer {
         // Heading markers, blockquotes, list bullets, horizontal rules.
         s = s.replace(Regex("(?m)^\\s{0,3}#{1,6}\\s*"), "")
         s = s.replace(Regex("(?m)^\\s*>\\s?"), "")
-        s = s.replace(Regex("(?m)^\\s*[-*•+]|\\s*[-*_]{3,}\\s*$"), " ")
+        // List bullets: only strip a leading dash/asterisk/plus/bullet that is
+        // immediately followed by whitespace (a real bullet), not a leading dash
+        // that is part of a number or word (e.g. "-5 degrees" should be preserved).
+        s = s.replace(Regex("(?m)^\\s*[-*•+](?=\\s)|\\s*[-*_]{3,}\\s*$"), " ")
         s = s.replace(Regex("(?m)^\\s*\\d{1,3}[.)]\\s+"), "")
         // Keep only letters, numbers, whitespace and speakable punctuation;
         // this drops markdown symbols, emoji, and other non-speech glyphs.

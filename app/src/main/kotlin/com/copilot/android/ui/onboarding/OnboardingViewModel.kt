@@ -42,6 +42,6 @@ class OnboardingViewModel @Inject constructor(
     }
 
     companion object {
-        private const val TOTAL_STEPS = 8
+        private const val TOTAL_STEPS = 5
     }
 }

@@ -24,6 +24,9 @@ coroutines-test = "1.9.0"
 json = "20250107"
 kotlinx-serialization = "1.7.3"
 shizuku = "13.1.5"
+play-services-auth = "21.3.0"
+appsearch = "1.1.0-alpha07"
+documentfile = "1.0.1"
 
 [libraries]
 # AndroidX
@@ -66,6 +69,12 @@ firebase-ai = { group = "com.google.firebase", name = "firebase-ai", version = "
 firebase-crashlytics = { group = "com.google.firebase", name = "firebase-crashlytics" }
 # Google Play services (fused location)
 play-services-location = { group = "com.google.android.gms", name = "play-services-location", version = "21.3.0" }
+# Google Identity Services authorization (OAuth access tokens for Workspace APIs)
+play-services-auth = { group = "com.google.android.gms", name = "play-services-auth", version.ref = "play-services-auth" }
+# AppSearch — on-device index for user-picked document folders
+appsearch = { group = "androidx.appsearch", name = "appsearch", version.ref = "appsearch" }
+appsearch-local-storage = { group = "androidx.appsearch", name = "appsearch-local-storage", version.ref = "appsearch" }
+documentfile = { group = "androidx.documentfile", name = "documentfile", version.ref = "documentfile" }
 # Shizuku privileged execution bridge
 shizuku-api = { group = "dev.rikka.shizuku", name = "api", version.ref = "shizuku" }
 shizuku-provider = { group = "dev.rikka.shizuku", name = "provider", version.ref = "shizuku" }

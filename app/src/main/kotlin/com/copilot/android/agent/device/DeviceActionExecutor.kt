@@ -1,6 +1,8 @@
 package com.copilot.android.agent.device
 
 import com.copilot.android.agent.content.ContentAgent
+import com.copilot.android.agent.files.FilesIndexManager
+import com.copilot.android.agent.google.GoogleWorkspaceAgent
 import com.copilot.android.core.ChoiceOption
 import com.copilot.android.core.admin.DeviceAdminManager
 import com.copilot.android.core.Contact
@@ -33,6 +35,8 @@ class DeviceActionExecutor @Inject constructor(
     private val shellTools: ShellTools? = null,
     private val deviceAdminManager: DeviceAdminManager? = null,
     private val auditLog: AuditLogWriter? = null,
+    private val filesIndexManager: FilesIndexManager? = null,
+    private val googleWorkspaceAgent: GoogleWorkspaceAgent? = null,
 ) {
     constructor(
         systemSettingsTools: SystemSettingsTools,
@@ -419,6 +423,91 @@ class DeviceActionExecutor @Inject constructor(
             ActionResult.Success(agent.readWebPage(url))
         }
 
+        // Integrations: code execution (cloud Python sandbox)
+        "executeCode" -> {
+            val task = args["task"] ?: return ActionResult.Failure("Missing required arg: task")
+            val agent = contentAgent
+                ?: return ActionResult.Failure("Content agent is not available")
+            ActionResult.Success(agent.executeCode(task))
+        }
+
+        // Integrations: indexed file retrieval
+        "fileIndexStatus" -> filesIndexManager?.indexStatus()?.let(ActionResult::Success)
+            ?: ActionResult.Failure("File index is not available")
+        "searchFiles" -> {
+            val query = args["query"] ?: return ActionResult.Failure("Missing required arg: query")
+            filesIndexManager?.searchFiles(query)?.let(ActionResult::Success)
+                ?: ActionResult.Failure("File index is not available")
+        }
+        "readIndexedFile" -> {
+            val path = args["path"] ?: return ActionResult.Failure("Missing required arg: path")
+            filesIndexManager?.readIndexedFile(path)?.let(ActionResult::Success)
+                ?: ActionResult.Failure("File index is not available")
+        }
+        "reindexFiles" -> filesIndexManager?.reindex()?.let(ActionResult::Success)
+            ?: ActionResult.Failure("File index is not available")
+
+        // Integrations: Google Workspace (Calendar, Gmail, Docs, Sheets, Slides, YouTube)
+        "googleAuthStatus" -> google { it.authStatus() }
+        "googleDisconnect" -> google { it.disconnect() }
+        "googleCalendarList" -> google {
+            it.calendarListEvents(args["timeMin"], args["timeMax"], args.intOrNull("maxResults"))
+        }
+        "googleCalendarCreate" -> {
+            val summary = args["summary"] ?: return ActionResult.Failure("Missing required arg: summary")
+            val start = args["start"] ?: return ActionResult.Failure("Missing required arg: start")
+            val end = args["end"] ?: return ActionResult.Failure("Missing required arg: end")
+            google {
+                it.calendarCreateEvent(summary, start, end, args["description"], args["location"])
+            }
+        }
+        "googleCalendarDelete" -> {
+            val eventId = args["eventId"] ?: return ActionResult.Failure("Missing required arg: eventId")
+            google { it.calendarDeleteEvent(eventId) }
+        }
+        "gmailSearch" -> {
+            val query = args["query"] ?: return ActionResult.Failure("Missing required arg: query")
+            google { it.gmailSearch(query, args.intOrNull("maxResults")) }
+        }
+        "gmailRead" -> {
+            val messageId = args["messageId"] ?: return ActionResult.Failure("Missing required arg: messageId")
+            google { it.gmailReadMessage(messageId) }
+        }
+        "gmailSend" -> {
+            val to = args["to"] ?: return ActionResult.Failure("Missing required arg: to")
+            val subject = args["subject"] ?: return ActionResult.Failure("Missing required arg: subject")
+            val body = args["body"] ?: return ActionResult.Failure("Missing required arg: body")
+            google { it.gmailSendMessage(to, subject, body) }
+        }
+        "googleDocsCreate" -> {
+            val title = args["title"] ?: return ActionResult.Failure("Missing required arg: title")
+            google { it.docsCreate(title) }
+        }
+        "googleDocsRead" -> {
+            val documentId = args["documentId"] ?: return ActionResult.Failure("Missing required arg: documentId")
+            google { it.docsRead(documentId) }
+        }
+        "googleSheetsRead" -> {
+            val spreadsheetId = args["spreadsheetId"]
+                ?: return ActionResult.Failure("Missing required arg: spreadsheetId")
+            google { it.sheetsRead(spreadsheetId, args["range"].orEmpty()) }
+        }
+        "googleSheetsAppend" -> {
+            val spreadsheetId = args["spreadsheetId"]
+                ?: return ActionResult.Failure("Missing required arg: spreadsheetId")
+            val valuesJson = args["valuesJson"]
+                ?: return ActionResult.Failure("Missing required arg: valuesJson")
+            google { it.sheetsAppend(spreadsheetId, args["range"].orEmpty(), valuesJson) }
+        }
+        "googleSlidesCreate" -> {
+            val title = args["title"] ?: return ActionResult.Failure("Missing required arg: title")
+            google { it.slidesCreate(title) }
+        }
+        "youtubeSearch" -> {
+            val query = args["query"] ?: return ActionResult.Failure("Missing required arg: query")
+            google { it.youtubeSearch(query, args.intOrNull("maxResults")) }
+        }
+
         // Low-level device APIs
         "getDeviceInfo" -> deviceInfo(DeviceInfoTools::getDeviceInfo)
         "getBatteryStatus" -> deviceInfo(DeviceInfoTools::getBatteryStatus)
@@ -523,6 +612,15 @@ class DeviceActionExecutor @Inject constructor(
         deviceAdminManager?.let(block)
             ?: ActionResult.Failure("Device admin tools are not available")
 
+    private suspend fun google(block: suspend (GoogleWorkspaceAgent) -> String): ActionResult =
+        googleWorkspaceAgent?.let { agent ->
+            try {
+                ActionResult.Success(block(agent))
+            } catch (e: Exception) {
+                ActionResult.Failure("Google tool failed: ${e.message}", e)
+            }
+        } ?: ActionResult.Failure("Google Workspace tools are not available")
+
     private fun String.looksLikePhoneNumber(): Boolean =
         isNotEmpty() && none { it.isLetter() } && any { it.isDigit() }
 
@@ -589,6 +687,27 @@ class DeviceActionExecutor @Inject constructor(
             put("inspectScreen", RiskTier.SAFE)
             put("proofreadText", RiskTier.SAFE)
             put("summariseText", RiskTier.SAFE)
+
+            // Integrations
+            put("executeCode", RiskTier.SAFE)
+            put("fileIndexStatus", RiskTier.SAFE)
+            put("searchFiles", RiskTier.SAFE)
+            put("readIndexedFile", RiskTier.SAFE)
+            put("reindexFiles", RiskTier.SAFE)
+            put("googleAuthStatus", RiskTier.SAFE)
+            put("googleDisconnect", RiskTier.CONFIRM)
+            put("googleCalendarList", RiskTier.SAFE)
+            put("googleCalendarCreate", RiskTier.CONFIRM)
+            put("googleCalendarDelete", RiskTier.CONFIRM)
+            put("gmailSearch", RiskTier.SAFE)
+            put("gmailRead", RiskTier.SAFE)
+            put("gmailSend", RiskTier.CONFIRM)
+            put("googleDocsCreate", RiskTier.CONFIRM)
+            put("googleDocsRead", RiskTier.SAFE)
+            put("googleSheetsRead", RiskTier.SAFE)
+            put("googleSheetsAppend", RiskTier.CONFIRM)
+            put("googleSlidesCreate", RiskTier.CONFIRM)
+            put("youtubeSearch", RiskTier.SAFE)
         }
 
         /** Alternate names used by saved workflows / older prompts. */

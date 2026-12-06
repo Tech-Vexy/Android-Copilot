@@ -38,10 +38,12 @@ class OverlayViewModelTest {
     private lateinit var historyFlow: MutableStateFlow<List<ChatMessage>>
     private lateinit var pendingActionsFlow: MutableStateFlow<List<PendingAction>>
     private lateinit var transcriptFlow: MutableSharedFlow<String>
+    private lateinit var captureEventsFlow: MutableSharedFlow<VoiceInputManager.CaptureEvent>
     private lateinit var listeningFlow: MutableStateFlow<Boolean>
     private lateinit var wakeWordListeningFlow: MutableStateFlow<Boolean>
     private lateinit var speakingFlow: MutableStateFlow<Boolean>
     private lateinit var busyFlow: MutableStateFlow<Boolean>
+    private lateinit var speechLanguageFlow: MutableStateFlow<String>
     private lateinit var agentRunner: AgentRunner
     private lateinit var voiceInputManager: VoiceInputManager
     private lateinit var wakeWordDetector: WakeWordDetector
@@ -55,10 +57,12 @@ class OverlayViewModelTest {
         historyFlow = MutableStateFlow(emptyList())
         pendingActionsFlow = MutableStateFlow(emptyList())
         transcriptFlow = MutableSharedFlow(extraBufferCapacity = 4)
+        captureEventsFlow = MutableSharedFlow(extraBufferCapacity = 4)
         listeningFlow = MutableStateFlow(false)
         wakeWordListeningFlow = MutableStateFlow(false)
         speakingFlow = MutableStateFlow(false)
         busyFlow = MutableStateFlow(false)
+        speechLanguageFlow = MutableStateFlow("")
 
         agentRunner = mockk(relaxed = true) {
             every { conversationHistory } returns historyFlow
@@ -66,6 +70,7 @@ class OverlayViewModelTest {
         }
         voiceInputManager = mockk(relaxed = true) {
             every { transcript } returns transcriptFlow
+            every { captureEvents } returns captureEventsFlow
             every { isListening } returns listeningFlow
         }
         wakeWordDetector = mockk {
@@ -76,6 +81,7 @@ class OverlayViewModelTest {
         every { ttsManager.isBusy } returns busyFlow
         preferences = mockk {
             every { overlayIdleTimeoutSec } returns flowOf(30)
+            every { speechLanguage } returns speechLanguageFlow
         }
 
         viewModel = OverlayViewModel(
@@ -221,5 +227,26 @@ class OverlayViewModelTest {
         assertNull(viewModel.errorMessage.value)
         verify { ttsManager.stop() }
         verify { agentRunner.startNewSession() }
+    }
+
+    @Test
+    fun `onBubbleTap activates voice session and opens mic without greeting`() = runTest {
+        viewModel.onBubbleTap()
+
+        assertTrue(viewModel.isVoiceSessionActive.value)
+        verify { voiceInputManager.setSessionActive(true) }
+        verify { voiceInputManager.startListening() }
+        verify(exactly = 0) { ttsManager.speak(any(), any()) }
+    }
+
+    @Test
+    fun `second onBubbleTap deactivates voice session`() = runTest {
+        viewModel.onBubbleTap()
+        viewModel.onBubbleTap()
+
+        assertFalse(viewModel.isVoiceSessionActive.value)
+        verify { voiceInputManager.setSessionActive(false) }
+        verify { voiceInputManager.stopListening() }
+        verify { ttsManager.stop() }
     }
 }

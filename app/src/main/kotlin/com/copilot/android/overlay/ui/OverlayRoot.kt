@@ -85,7 +85,10 @@ fun OverlayRoot(
 
     // Keep ordinary voice conversations on the floating control; only open
     // the sheet when an explicit user decision is required.
-    LaunchedEffect(pendingActions.isNotEmpty(), pendingChoices.isNotEmpty()) {
+    // Key on the actual list sizes so the effect re-runs whenever a new item
+    // is added even if the lists were already non-empty (a boolean isNotEmpty()
+    // key would not fire again in that case).
+    LaunchedEffect(pendingActions.size, pendingChoices.size) {
         if (pendingActions.isNotEmpty() || pendingChoices.isNotEmpty()) {
             viewModel.expand()
         } else {

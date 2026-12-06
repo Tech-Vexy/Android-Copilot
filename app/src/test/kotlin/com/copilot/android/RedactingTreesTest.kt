@@ -39,4 +39,20 @@ class RedactingTreesTest {
         assertTrue(redacted.contains("Spotify"))
         assertTrue(redacted.contains("music"))
     }
+
+    @Test
+    fun `spaces, dots, and short version numbers are not redacted as phone numbers`() {
+        val input = "Waiting.......done       version 1.2.3.4"
+        val redacted = input.redactPii()
+        assertFalse(redacted.contains("[PHONE]"))
+        assertTrue(redacted.contains("version 1.2.3.4"))
+    }
+
+    @Test
+    fun `parenthesized phone numbers are redacted without eating trailing text`() {
+        val input = "Dialing (555) 123-4567 now"
+        val redacted = input.redactPii()
+        assertFalse(redacted.contains("123-4567"))
+        assertTrue(redacted.contains("[PHONE] now"))
+    }
 }

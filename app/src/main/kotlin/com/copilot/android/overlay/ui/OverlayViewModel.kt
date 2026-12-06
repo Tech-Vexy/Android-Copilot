@@ -20,8 +20,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import timber.log.Timber
-
 /**
  * ViewModel for the overlay chat panel.
  * Bridges user input (text + voice) → [AgentRunner] → chat message list,
@@ -82,12 +83,19 @@ class OverlayViewModel(
     private val _isSending = MutableStateFlow(false)
     val isSending: StateFlow<Boolean> = _isSending.asStateFlow()
 
+    private val _voiceSessionActive = MutableStateFlow(false)
+    val isVoiceSessionActive: StateFlow<Boolean> = _voiceSessionActive.asStateFlow()
+    private var voiceSessionJob: kotlinx.coroutines.Job? = null
+
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
     /** Text of the last failed turn, offered as a one-tap retry in the error banner. */
     private val _errorRetryText = MutableStateFlow<String?>(null)
     val errorRetryText: StateFlow<String?> = _errorRetryText.asStateFlow()
+
+    /** Set when a voice session is deactivated mid-turn; suppresses the pending reply's TTS once. */
+    private var suppressAutoSpeechOnce = false
 
     private val _inferenceSource = MutableStateFlow<InferenceSource?>(null)
     val inferenceSource: StateFlow<InferenceSource?> = _inferenceSource.asStateFlow()
@@ -177,6 +185,7 @@ class OverlayViewModel(
         _planProgress.value = null
         _inFlightUserMessage.value = null
         _streamingAgentMessage.value = null
+        suppressAutoSpeechOnce = false
         ttsManager.stop()
         agentRunner.startNewSession()
     }
@@ -212,19 +221,48 @@ class OverlayViewModel(
     }
 
     /**
-     * Collapsed-bubble tap: Copilot greets the user aloud, then opens the mic
-     * so the next utterance is captured as a command. When TTS is disabled or
-     * fails, listening starts immediately.
+     * Collapsed-bubble tap toggles a continuous voice session: the mic opens
+     * a VAD capture window, the transcript goes to the agent, the mic pauses
+     * while the agent works and device TTS speaks the reply, then a fresh
+     * capture window opens — repeating until the bubble is tapped again,
+     * which tears the whole session down (mic, agent speech, wake-word gate).
      */
     fun onBubbleTap() {
-        if (_isSending.value) return
-        if (voiceInputManager.isListening.value) {
+        if (_voiceSessionActive.value) {
+            _voiceSessionActive.value = false
+            voiceInputManager.setSessionActive(false)
             voiceInputManager.stopListening()
+            // If an agent turn is still in flight, don't let its response be
+            // spoken after the user asked to deactivate the session.
+            if (_isSending.value) suppressAutoSpeechOnce = true
+            ttsManager.stop()
+            voiceSessionJob?.cancel()
+            voiceSessionJob = null
             return
         }
+        _voiceSessionActive.value = true
+        voiceInputManager.setSessionActive(true)
         if (ttsManager.isBusy.value) ttsManager.stop()
-        ttsManager.speak(BUBBLE_GREETING) {
-            voiceInputManager.startListening()
+        voiceInputManager.startListening()
+        voiceSessionJob?.cancel()
+        voiceSessionJob = viewModelScope.launch {
+            while (_voiceSessionActive.value) {
+                val event = voiceInputManager.captureEvents.first()
+                if (event is VoiceInputManager.CaptureEvent.Error && !event.isSilenceTimeout) {
+                    _voiceSessionActive.value = false
+                    voiceInputManager.setSessionActive(false)
+                    break
+                }
+                // Recognition has released the microphone. Wait for the agent
+                // turn and device TTS to finish before opening a fresh VAD window.
+                while (_voiceSessionActive.value && (_isSending.value || ttsManager.isBusy.value)) {
+                    delay(100)
+                }
+                if (_voiceSessionActive.value) {
+                    delay(200)
+                    voiceInputManager.startListening()
+                }
+            }
         }
     }
 
@@ -258,12 +296,16 @@ class OverlayViewModel(
                     _inferenceSource.value = event.source
                     _inFlightUserMessage.value = null
                     _streamingAgentMessage.value = null
-                    if (event.fullText.isNotBlank()) {
+                    val suppressSpeech = suppressAutoSpeechOnce
+                    suppressAutoSpeechOnce = false
+                    if (event.fullText.isNotBlank() && !suppressSpeech) {
                         if (speechStreamStarted) {
                             ttsManager.endSpeechStream(event.fullText)
                         } else {
                             ttsManager.speakIfAuto(event.fullText)
                         }
+                    } else if (speechStreamStarted) {
+                        ttsManager.endSpeechStream("")
                     }
                     speechStreamStarted = false
                 }
@@ -294,6 +336,7 @@ class OverlayViewModel(
                 }
                 is AgentEvent.Error -> {
                     Timber.w("Agent error: %s", event.userMessage)
+                    suppressAutoSpeechOnce = false
                     _errorRetryText.value = _inFlightUserMessage.value?.text
                     _inFlightUserMessage.value = null
                     _streamingAgentMessage.value = null
@@ -306,9 +349,5 @@ class OverlayViewModel(
                 is AgentEvent.ToolCall -> { /* Silent — result appended to ResponseComplete */ }
             }
         }
-    }
-
-    private companion object {
-        const val BUBBLE_GREETING = "Hey, how can I help you?"
     }
 }

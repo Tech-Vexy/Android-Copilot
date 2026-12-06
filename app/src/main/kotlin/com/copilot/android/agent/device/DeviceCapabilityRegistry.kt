@@ -3,6 +3,7 @@ package com.copilot.android.agent.device
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
+import com.copilot.android.core.googleauth.GoogleAuthManager
 import com.copilot.android.core.shizuku.ShizukuManager
 import com.copilot.android.service.CopilotDeviceAdminReceiver
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -35,6 +36,7 @@ class DeviceCapabilityRegistry @Inject constructor(
     @ApplicationContext private val context: Context,
     private val deviceActionExecutor: DeviceActionExecutor,
     private val shizukuManager: ShizukuManager? = null,
+    private val googleAuthManager: GoogleAuthManager? = null,
 ) {
 
     /** A discoverable family of device capabilities. */
@@ -131,6 +133,29 @@ class DeviceCapabilityRegistry @Inject constructor(
             tools = setOf("startCopilotService", "stopCopilotService"),
         ),
         CapabilityGroup(
+            id = "assistant.code",
+            description = "Cloud Python sandbox for calculations and data processing",
+            tools = setOf("executeCode"),
+        ),
+        CapabilityGroup(
+            id = "assistant.files",
+            description = "Search and read text files inside the user-indexed folder",
+            tools = setOf("fileIndexStatus", "searchFiles", "readIndexedFile", "reindexFiles"),
+        ),
+        CapabilityGroup(
+            id = "assistant.google",
+            description = "Google Workspace: Calendar, Gmail, Docs, Sheets, Slides and YouTube " +
+                "(requires a connected Google account in Settings)",
+            tools = setOf(
+                "googleAuthStatus", "googleDisconnect",
+                "googleCalendarList", "googleCalendarCreate", "googleCalendarDelete",
+                "gmailSearch", "gmailRead", "gmailSend",
+                "googleDocsCreate", "googleDocsRead",
+                "googleSheetsRead", "googleSheetsAppend",
+                "googleSlidesCreate", "youtubeSearch",
+            ),
+        ),
+        CapabilityGroup(
             id = "device.admin",
             description = "Device admin status, screen lock, reboot, shutdown and wipe " +
                 "(needs device admin, device/profile owner, or Shizuku depending on the tool)",
@@ -198,6 +223,11 @@ class DeviceCapabilityRegistry @Inject constructor(
         if (group?.id == "device.shizuku" && toolName != "shizukuStatus") {
             return shizukuManager?.isReady() == true
         }
+        // Workspace tools need a connected Google account; status/disconnect
+        // stay reachable so the agent can diagnose and fix the connection.
+        if (group?.id == "assistant.google" && toolName != "googleAuthStatus") {
+            if (googleAuthManager?.connected?.value != true) return false
+        }
         if (toolName !in privilegedTools) return true
         return isDeviceOwner() || isProfileOwner()
     }
@@ -229,6 +259,8 @@ class DeviceCapabilityRegistry @Inject constructor(
                 append(
                     when {
                         shizukuDown -> " [requires Shizuku — unavailable]"
+                        group.id == "assistant.google" ->
+                            " [Google account not connected — connect in Settings]"
                         group.id == "device.admin" ->
                             " [needs device admin/owner or Shizuku — partially unavailable]"
                         else -> " [requires device owner — unavailable]"

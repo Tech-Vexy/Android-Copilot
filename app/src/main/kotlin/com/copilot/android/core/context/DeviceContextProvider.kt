@@ -165,6 +165,11 @@ class DeviceContextProvider @Inject constructor(
                 else -> DeviceContextSnapshot.RingerMode.UNKNOWN
             }
 
+            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            val mediaVolumePercent: Int? = if (maxVol > 0) {
+                audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) * 100 / maxVol
+            } else null
+
             val dnd = Settings.Global.getInt(appContext.contentResolver, "zen_mode", 0) != 0
             val airplane = Settings.Global.getInt(appContext.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1
 
@@ -188,6 +193,7 @@ class DeviceContextProvider @Inject constructor(
                         isDoNotDisturb = dnd,
                         isAirplaneMode = airplane,
                         localTime = nowString(),
+                        mediaVolumePercent = mediaVolumePercent,
                     )
                 )
             }
