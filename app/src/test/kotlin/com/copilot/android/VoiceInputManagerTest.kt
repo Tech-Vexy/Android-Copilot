@@ -11,13 +11,18 @@ import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.verify
 import com.copilot.android.data.prefs.CopilotPreferences
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,8 +30,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class VoiceInputManagerTest {
 
+    private val testDispatcher = UnconfinedTestDispatcher()
     private lateinit var context: Context
     private lateinit var preferences: CopilotPreferences
     private lateinit var manager: VoiceInputManager
@@ -35,6 +42,7 @@ class VoiceInputManagerTest {
 
     @Before
     fun setUp() {
+        Dispatchers.setMain(testDispatcher)
         context = mockk(relaxed = true)
 
         // Mock SpeechRecognizer static availability + factory
@@ -59,6 +67,7 @@ class VoiceInputManagerTest {
 
     @After
     fun tearDown() {
+        Dispatchers.resetMain()
         unmockkStatic(SpeechRecognizer::class)
         unmockkStatic(ContextCompat::class)
     }

@@ -34,7 +34,7 @@ object ShellCommandPolicy {
         // settings get <ns> <key>
         Regex("""settings get (system|secure|global) [a-zA-Z0-9._\-]{1,100}"""),
         // settings put <ns> <key> "<value>"
-        Regex("""settings put (system|secure|global) [a-zA-Z0-9._\-]{1,100} "[A-Za-z0-9 ._:=,+@%\-/]{1,120}"""),
+        Regex("""settings put (system|secure|global) [a-zA-Z0-9._\-]{1,100} "[A-Za-z0-9 ._:=,+@%\-/]{1,120}${'"'}"""),
         // input keyevent <code>
         Regex("""input keyevent \d{1,3}"""),
         // svc power reboot|shutdown [|| reboot [-p]]  — device power control
