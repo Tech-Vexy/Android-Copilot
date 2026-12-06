@@ -2,9 +2,13 @@ package com.copilot.android.agent.files
 
 import android.content.Context
 import android.net.Uri
-import androidx.appsearch.app.AppSearchManager
+import androidx.appsearch.app.AppSearchSchema
 import androidx.appsearch.app.AppSearchSession
+import androidx.appsearch.app.GenericDocument
+import androidx.appsearch.app.GetByDocumentIdRequest
+import androidx.appsearch.app.PutDocumentsRequest
 import androidx.appsearch.app.SearchSpec
+import androidx.appsearch.app.SetSchemaRequest
 import androidx.appsearch.localstorage.LocalStorage
 import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
@@ -44,11 +48,13 @@ class FilesIndexManager @Inject constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val reindexMutex = Mutex()
+    private val sessionMutex = Mutex()
 
     private val _isIndexing = MutableStateFlow(false)
     val isIndexing: StateFlow<Boolean> = _isIndexing.asStateFlow()
 
     private var session: AppSearchSession? = null
+    private var schemaEnsured = false
 
     // ------------------------------------------------------------------
     // Folder selection / lifecycle (called from Settings UI)
@@ -72,7 +78,7 @@ class FilesIndexManager @Inject constructor(
 
     suspend fun clearIndex() {
         reindexMutex.withLock {
-            runCatching { openSession()?.removeDocumentsByNamespace(INDEX_NAMESPACE)?.get() }
+            runCatching { removeAllDocuments() }
             preferences.clearIndexedFolder()
         }
     }
@@ -108,18 +114,21 @@ class FilesIndexManager @Inject constructor(
             try {
                 val spec = SearchSpec.Builder()
                     .addFilterNamespaces(INDEX_NAMESPACE)
+                    .setResultCountPerPage(MAX_SEARCH_RESULTS)
                     .build()
-                val results = appSearch.search(query.trim(), spec).get()
-                val docs = results.getResults().take(MAX_SEARCH_RESULTS)
-                if (docs.isEmpty()) {
+                val results = appSearch.search(query.trim(), spec).use { searchResults ->
+                    searchResults.getNextPageAsync().get()
+                }
+                if (results.isEmpty()) {
                     return@withContext "No indexed files matched '$query'."
                 }
                 buildString {
-                    append("${docs.size} match(es):\n")
-                    docs.forEach { doc ->
-                        val name = doc.getProperty<String>("file_name") ?: "?"
-                        val path = doc.getProperty<String>("relative_path") ?: "?"
-                        val content = doc.getProperty<String>("content").orEmpty()
+                    append("${results.size} match(es):\n")
+                    results.take(MAX_SEARCH_RESULTS).forEach { result ->
+                        val doc = result.genericDocument
+                        val name = doc.getPropertyString(PROP_FILE_NAME) ?: "?"
+                        val path = doc.getPropertyString(PROP_REL_PATH) ?: "?"
+                        val content = doc.getPropertyString(PROP_CONTENT).orEmpty()
                         append("- $name ($path)\n")
                         val snippet = content.replace(Regex("\\s+"), " ").trim()
                         append("  ${snippet.take(240)}\n")
@@ -140,25 +149,27 @@ class FilesIndexManager @Inject constructor(
         return withContext(Dispatchers.IO) {
             try {
                 val wanted = relativePath.trim().trimStart('/')
-                var doc = appSearch.getById(docId(wanted)).get()
+                var doc = getById(appSearch, docId(wanted))
                 if (doc == null) {
                     // Fall back to matching on path suffix / bare file name.
                     val spec = SearchSpec.Builder()
                         .addFilterNamespaces(INDEX_NAMESPACE)
+                        .setResultCountPerPage(50)
                         .build()
-                    doc = appSearch.search(wanted.substringAfterLast('/'), spec).get()
-                        .getResults()
+                    doc = appSearch.search(wanted.substringAfterLast('/'), spec).use { searchResults ->
+                        searchResults.getNextPageAsync().get()
+                    }.map { it.genericDocument }
                         .firstOrNull { d ->
-                            val p = d.getProperty<String>("relative_path").orEmpty()
-                            val n = d.getProperty<String>("file_name").orEmpty()
+                            val p = d.getPropertyString(PROP_REL_PATH).orEmpty()
+                            val n = d.getPropertyString(PROP_FILE_NAME).orEmpty()
                             p == wanted || p.endsWith("/$wanted") || n == wanted
                         }
                 }
                 if (doc == null) {
                     return@withContext "No indexed file found at '$relativePath'. Use searchFiles first."
                 }
-                val name = doc.getProperty<String>("file_name") ?: relativePath
-                val content = doc.getProperty<String>("content").orEmpty()
+                val name = doc.getPropertyString(PROP_FILE_NAME) ?: relativePath
+                val content = doc.getPropertyString(PROP_CONTENT).orEmpty()
                 "=== $name ===\n$content"
             } catch (e: Exception) {
                 Timber.w(e, "Indexed file read failed")
@@ -183,29 +194,23 @@ class FilesIndexManager @Inject constructor(
             val appSearch = openSession()
                 ?: return@withLock "File index is unavailable on this device."
 
-            appSearch.removeDocumentsByNamespace(INDEX_NAMESPACE).get()
+            removeAllDocuments(appSearch)
 
             var indexed = 0
             var skipped = 0
-            val batch = mutableListOf<IndexedFileDocument>()
+            val batch = mutableListOf<GenericDocument>()
             walk(root, "") { file, relPath ->
                 if (indexed >= MAX_FILES) return@walk false
                 val text = readText(file) ?: run { skipped++; return@walk true }
-                batch += IndexedFileDocument(
-                    id = docId(relPath),
-                    fileName = file.name ?: relPath.substringAfterLast('/'),
-                    relativePath = relPath,
-                    contentUri = file.uri.toString(),
-                    content = text,
-                )
+                batch += toDocument(relPath, file, text)
                 indexed++
                 if (batch.size >= BATCH_SIZE) {
-                    appSearch.indexDocuments(batch.toList()).get()
+                    putDocuments(appSearch, batch)
                     batch.clear()
                 }
                 true
             }
-            if (batch.isNotEmpty()) appSearch.indexDocuments(batch.toList()).get()
+            if (batch.isNotEmpty()) putDocuments(appSearch, batch)
 
             preferences.setIndexStats(indexed)
             "Indexed $indexed file(s) from '${root.name ?: "folder"}' ($skipped skipped as binary/oversized)."
@@ -260,23 +265,96 @@ class FilesIndexManager @Inject constructor(
     }
 
     // ------------------------------------------------------------------
-    // AppSearch plumbing
+    // AppSearch plumbing (all futures are resolved on Dispatchers.IO)
     // ------------------------------------------------------------------
 
-    @Synchronized
-    private fun openSession(): AppSearchSession? {
+    private suspend fun openSession(): AppSearchSession? {
         session?.let { return it }
-        return try {
-            val manager = context.getSystemService(AppSearchManager::class.java)
-                ?: return null
-            val storage = LocalStorage.create(context, DB_NAME).get()
-            val opened = storage.openSession().get()
-            session = opened
-            opened
-        } catch (e: Exception) {
-            Timber.w(e, "AppSearch session open failed")
-            null
+        return sessionMutex.withLock {
+            session?.let { return@withLock it }
+            try {
+                val opened = withContext(Dispatchers.IO) {
+                    LocalStorage.createSearchSessionAsync(
+                        LocalStorage.SearchContext.Builder(
+                            context.applicationContext,
+                            DB_NAME,
+                        ).build(),
+                    ).get()
+                }
+                ensureSchema(opened)
+                session = opened
+                opened
+            } catch (e: Exception) {
+                Timber.w(e, "AppSearch session open failed")
+                null
+            }
         }
+    }
+
+    private suspend fun ensureSchema(appSearch: AppSearchSession) {
+        if (schemaEnsured) return
+        val stringProp = { name: String, indexed: Boolean ->
+            AppSearchSchema.StringPropertyConfig.Builder(name)
+                .setCardinality(AppSearchSchema.PropertyConfig.Cardinality.CARDINALITY_OPTIONAL)
+                .setIndexingType(
+                    if (indexed) AppSearchSchema.StringPropertyConfig.IndexingType.INDEXING_TYPE_EXACT_TERMS
+                    else AppSearchSchema.StringPropertyConfig.IndexingType.INDEXING_TYPE_NONE,
+                )
+                .setTokenizerType(
+                    if (indexed) AppSearchSchema.StringPropertyConfig.TokenizerType.TOKENIZER_TYPE_PLAIN
+                    else AppSearchSchema.StringPropertyConfig.TokenizerType.TOKENIZER_TYPE_NONE,
+                )
+                .build()
+        }
+        val schema = AppSearchSchema.Builder(SCHEMA_TYPE)
+            .addProperty(stringProp(PROP_FILE_NAME, indexed = true))
+            .addProperty(stringProp(PROP_REL_PATH, indexed = true))
+            .addProperty(stringProp(PROP_CONTENT_URI, indexed = false))
+            .addProperty(stringProp(PROP_CONTENT, indexed = true))
+            .build()
+        withContext(Dispatchers.IO) {
+            appSearch.setSchemaAsync(SetSchemaRequest.Builder().addSchemas(schema).build()).get()
+        }
+        schemaEnsured = true
+    }
+
+    private suspend fun putDocuments(appSearch: AppSearchSession, docs: List<GenericDocument>) {
+        withContext(Dispatchers.IO) {
+            val request = PutDocumentsRequest.Builder()
+                .addGenericDocuments(docs)
+                .build()
+            appSearch.putAsync(request).get().checkSuccess()
+        }
+    }
+
+    private suspend fun getById(appSearch: AppSearchSession, id: String): GenericDocument? {
+        val request = GetByDocumentIdRequest.Builder(INDEX_NAMESPACE)
+            .addIds(id)
+            .build()
+        val result = withContext(Dispatchers.IO) {
+            appSearch.getByDocumentIdAsync(request).get()
+        }
+        return result.successes[id]
+    }
+
+    private suspend fun removeAllDocuments(appSearch: AppSearchSession? = session) {
+        val target = appSearch ?: return
+        val spec = SearchSpec.Builder()
+            .addFilterNamespaces(INDEX_NAMESPACE)
+            .setResultCountPerPage(100)
+            .build()
+        withContext(Dispatchers.IO) {
+            target.removeAsync("", spec).get()
+        }
+    }
+
+    private fun toDocument(relativePath: String, file: DocumentFile, content: String): GenericDocument {
+        return GenericDocument.Builder(INDEX_NAMESPACE, docId(relativePath), SCHEMA_TYPE)
+            .setPropertyString(PROP_FILE_NAME, file.name ?: relativePath.substringAfterLast('/'))
+            .setPropertyString(PROP_REL_PATH, relativePath)
+            .setPropertyString(PROP_CONTENT_URI, file.uri.toString())
+            .setPropertyString(PROP_CONTENT, content)
+            .build()
     }
 
     private fun docId(relativePath: String): String {
@@ -286,9 +364,16 @@ class FilesIndexManager @Inject constructor(
 
     private companion object {
         const val DB_NAME = "copilot_files"
+        const val INDEX_NAMESPACE = "files"
+        const val SCHEMA_TYPE = "IndexedFile"
+        const val PROP_FILE_NAME = "file_name"
+        const val PROP_REL_PATH = "relative_path"
+        const val PROP_CONTENT_URI = "content_uri"
+        const val PROP_CONTENT = "content"
+
         const val MAX_FILES = 3_000
         const val MAX_FILE_BYTES = 2L * 1024 * 1024
-        const val MAX_CONTENT_CHARS = 100_000
+        const val MAX_CONTENT_CHARS = 50_000
         const val MAX_SEARCH_RESULTS = 8
         const val BATCH_SIZE = 50
 

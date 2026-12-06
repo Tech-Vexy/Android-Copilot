@@ -303,7 +303,7 @@ class GoogleWorkspaceAgent @Inject constructor(
         requireAuth()?.let { return it }
         if (spreadsheetId.isBlank()) return "Missing spreadsheetId."
         val values = parseSheetValues(valuesJson)
-        if (values.isEmpty()) return "Could not parse values — pass a JSON array of rows."
+        if (values.length() == 0) return "Could not parse values — pass a JSON array of rows."
         return try {
             val target = range.ifBlank { "A1" }
             val url = "https://sheets.googleapis.com/v4/spreadsheets/${GoogleApiClient.enc(spreadsheetId)}" +
