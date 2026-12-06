@@ -1,8 +1,6 @@
 package com.copilot.android.ui.onboarding
 
 import android.Manifest
-import android.app.admin.DevicePolicyManager
-import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -35,23 +33,21 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.copilot.android.R
 import com.copilot.android.service.CopilotAccessibilityService
-import com.copilot.android.service.CopilotDeviceAdminReceiver
 import com.copilot.android.service.CopilotNotificationListenerService
 import com.copilot.android.service.CopilotService
 import com.copilot.android.ui.theme.glassBackground
 
 /**
- * Multi-step onboarding that walks the user through all required permissions.
- * Steps are skipped if the permission is already granted.
+ * Multi-step onboarding that walks the user through the required permissions.
+ * Steps are skipped if the permission is already granted. Optional features
+ * (device admin, wake word) are configured later in Settings.
  *
  * Steps:
  *   0 — Welcome
  *   1 — Accessibility Service
  *   2 — Notification Listener
  *   3 — Overlay (SYSTEM_ALERT_WINDOW)
- *   4 — Runtime permissions (Mic, Contacts, Phone)
- *   5 — Wake word toggle
- *   6 — Firebase / inference status
+ *   4 — Runtime permissions (Mic, Contacts, Phone, SMS)
  */
 @Composable
 fun OnboardingScreen(
@@ -133,24 +129,6 @@ fun OnboardingScreen(
                                     Manifest.permission.SEND_SMS,
                                 ))
                             }
-                            5 -> { // Device admin
-                                val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
-                                    putExtra(
-                                        DevicePolicyManager.EXTRA_DEVICE_ADMIN,
-                                        ComponentName(context, CopilotDeviceAdminReceiver::class.java),
-                                    )
-                                    putExtra(
-                                        DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                                        "Android Copilot uses device admin rights to lock the screen " +
-                                            "and, when provisioned as device owner, reboot or wipe the device.",
-                                    )
-                                }
-                                context.startActivity(intent)
-                            }
-                            6 -> { // Wake word toggle
-                                viewModel.setWakeWordEnabled(true)
-                                viewModel.advance()
-                            }
                             else -> viewModel.advance()
                         }
                     },
@@ -160,7 +138,6 @@ fun OnboardingScreen(
                             1 -> CopilotAccessibilityService.isConnected
                             2 -> CopilotNotificationListenerService.isPermissionGranted(context)
                             3 -> Settings.canDrawOverlays(context)
-                            5 -> isDeviceAdminActive(context)
                             else -> false
                         }
                     },
@@ -352,40 +329,13 @@ private fun onboardingSteps(): List<OnboardingStep> = listOf(
         isSkippable = false,
     ),
     OnboardingStep(
-        title = "Microphone, Contacts & Phone",
-        description = "Required to hear your voice commands, search contacts, and make calls.",
+        title = "Microphone & Permissions",
+        description = "Required to hear your voice commands, search contacts, and make calls. " +
+            "Device admin and wake-word options are available later in Settings.",
         icon = Icons.Outlined.Mic,
-        primaryLabel = "Grant Permissions",
-        isSkippable = false,
-    ),
-    OnboardingStep(
-        title = "Device Administrator (Optional)",
-        description = "Lets Copilot lock the screen and, on supported setups, reboot or shut down the device.",
-        whyExplanation = "Standard device admin enables screen locking. Reboot, shutdown and wipe additionally need device-owner provisioning or a running Shizuku bridge.",
-        icon = Icons.Outlined.AdminPanelSettings,
-        primaryLabel = "Enable Device Admin",
-        isSkippable = true,
-    ),
-    OnboardingStep(
-        title = "Hey Copilot — Wake Word",
-        description = "Say 'Hey Copilot' from any screen to activate voice mode hands-free.",
-        whyExplanation = "Wake-word detection runs entirely on-device. Note: continuous microphone access has a battery impact.",
-        icon = Icons.Outlined.RecordVoiceOver,
-        primaryLabel = "Enable Wake Word",
-        isSkippable = true,
-    ),
-    OnboardingStep(
-        title = "AI Inference Setup",
-        description = "Copilot uses Gemini 4 Hydrogen in the cloud for assistant responses.",
-        icon = Icons.Outlined.Cloud,
-        primaryLabel = "Done — Start Copilot",
+        primaryLabel = "Grant Permissions & Finish",
         isSkippable = false,
     ),
 )
 
-private fun isDeviceAdminActive(context: android.content.Context): Boolean {
-    val dpm = context.getSystemService(DevicePolicyManager::class.java) ?: return false
-    return dpm.isAdminActive(
-        ComponentName(context, CopilotDeviceAdminReceiver::class.java),
-    )
-}
+

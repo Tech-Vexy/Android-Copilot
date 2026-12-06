@@ -1,27 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Copilot mark: orbital ring + planet core, centered in the adaptive safe zone -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- orbit ring -->
     <path
-        android:fillColor="#00000000"
-        android:strokeColor="#C7D2FE"
-        android:strokeWidth="3"
+        android:fillColor="#3DDC84"
+        android:pathData="M22,45C22,27.33 36.33,13 54,13C71.67,13 86,27.33 86,45V48H22Z" />
+    <path
+        android:fillColor="#3DDC84"
+        android:pathData="M27,47H81V73C81,77.42 77.42,81 73,81H35C30.58,81 27,77.42 27,73Z" />
+    <path
+        android:fillColor="#3DDC84"
+        android:pathData="M35,29L29,20M73,29L79,20"
+        android:strokeColor="#3DDC84"
         android:strokeLineCap="round"
-        android:pathData="M 76,50 A 22,22 0 1,1 32,50 A 22,22 0 1,1 76,50" />
-    <!-- moon/satellite on the ring -->
+        android:strokeWidth="4" />
     <path
-        android:fillColor="#FDE68A"
-        android:pathData="M 71.6,32.4m-4,0a4,4 0,1 0,8 0a4,4 0,1 0,-8 0" />
-    <!-- planet core -->
+        android:fillColor="#3DDC84"
+        android:pathData="M18,53V69M90,53V69M40,80V91M68,80V91"
+        android:strokeColor="#3DDC84"
+        android:strokeLineCap="round"
+        android:strokeWidth="7" />
     <path
-        android:fillColor="#EEF2FF"
-        android:pathData="M 54,50m-13,0a13,13 0,1 0,26 0a13,13 0,1 0,-26 0" />
-    <!-- core highlight -->
-    <path
-        android:fillColor="#A5B4FC"
-        android:pathData="M 49,45m-3.5,0a3.5,3.5 0,1 0,7 0a3.5,3.5 0,1 0,-7 0" />
+        android:fillColor="#10241C"
+        android:pathData="M42,36m-3,0a3,3 0,1 0,6 0a3,3 0,1 0,-6 0M66,36m-3,0a3,3 0,1 0,6 0a3,3 0,1 0,-6 0" />
 </vector>

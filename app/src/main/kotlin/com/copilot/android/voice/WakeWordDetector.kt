@@ -55,11 +55,33 @@ class WakeWordDetector @Inject constructor(
     private val handler = Handler(Looper.getMainLooper())
     private var listeningJob: Job? = null
 
+    /** BCP-47 speech language override; "" means follow the system locale. */
+    @Volatile
+    private var speechLanguageTag = ""
+
+    init {
+        scope.launch {
+            preferences.speechLanguage.collect { tag ->
+                speechLanguageTag = tag
+            }
+        }
+    }
+
+    private fun speechLocale(): Locale =
+        speechLanguageTag.takeIf { it.isNotBlank() }
+            ?.let { runCatching { Locale.forLanguageTag(it) }.getOrNull() }
+            ?.takeIf { it.language.isNotBlank() }
+            ?: Locale.getDefault()
+
     @Volatile
     private var recognizer: SpeechRecognizer? = null
 
     @Volatile
     private var active = false
+
+    /** Consecutive non-routine recognition errors, used for restart backoff. */
+    @Volatile
+    private var consecutiveErrors = 0
 
     private val _isListening = MutableStateFlow(false)
     val isListening: StateFlow<Boolean> = _isListening.asStateFlow()
@@ -137,24 +159,41 @@ class WakeWordDetector @Inject constructor(
                     ?.firstOrNull()
                     ?: return
                 if (WAKE_WORD_REGEX.containsMatchIn(text)) {
-                    Timber.i("Wake word detected")
-                    stopRecognition()
-                    scope.launch {
-                        voiceInputManager.startListening()
-                    }
+                    onWakeWordDetected()
                 }
             }
 
             override fun onResults(results: android.os.Bundle?) {
+                consecutiveErrors = 0
+                val best = results
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                // Some recognizers only deliver final results — the wake phrase
+                // must be checked here too, not just in partials.
+                if (best != null && WAKE_WORD_REGEX.containsMatchIn(best)) {
+                    onWakeWordDetected(best)
+                    return
+                }
                 // No wake word in the final result — keep listening.
                 restartRecognition()
             }
 
             override fun onError(error: Int) {
                 // ERROR_NO_MATCH / ERROR_SPEECH_TIMEOUT are routine end-of-utterance
-                // signals; restart after a short pause. Client/permission errors
-                // also retry — the setting toggle is the kill switch.
-                restartRecognition(delayMs = RESTART_DELAY_MS)
+                // signals; restart after a short pause. Other errors (network,
+                // busy, too-many-requests) back off exponentially so a broken
+                // recognizer doesn't spin in a tight failure loop.
+                val routine = error == SpeechRecognizer.ERROR_NO_MATCH ||
+                    error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                val delayMs = if (routine) {
+                    RESTART_DELAY_MS
+                } else {
+                    consecutiveErrors = (consecutiveErrors + 1).coerceAtMost(4)
+                    _isListening.value = false
+                    (RESTART_DELAY_MS shl consecutiveErrors).coerceAtMost(MAX_RESTART_DELAY_MS)
+                }
+                Timber.d("Wake word recognition error %d — retrying in %dms", error, delayMs)
+                restartRecognition(delayMs = delayMs)
             }
         })
 
@@ -164,6 +203,28 @@ class WakeWordDetector @Inject constructor(
         } catch (e: Exception) {
             Timber.w(e, "Wake word recognition failed to start")
             restartRecognition(delayMs = RESTART_DELAY_MS)
+        }
+    }
+
+    /**
+     * Releases the microphone and hands off to command capture. When the
+     * triggering utterance already contains a command after the wake phrase
+     * (e.g. "Hey Copilot what's the weather"), that tail is submitted
+     * directly instead of opening a fresh capture window.
+     */
+    private fun onWakeWordDetected(triggerText: String? = null) {
+        Timber.i("Wake word detected")
+        val tail = triggerText
+            ?.let { WAKE_WORD_REGEX.replaceFirst(it, "") }
+            ?.trim()
+            ?.trimStart(',', '.', '!', '?', ' ')
+        stopRecognition()
+        scope.launch {
+            if (!tail.isNullOrBlank()) {
+                voiceInputManager.submitRecognizedText(tail)
+            } else {
+                voiceInputManager.startListening()
+            }
         }
     }
 
@@ -196,7 +257,7 @@ class WakeWordDetector @Inject constructor(
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-        putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE, speechLocale().toLanguageTag())
         putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, SILENCE_TIMEOUT_MS)
         putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, SILENCE_TIMEOUT_MS)
     }
@@ -204,6 +265,7 @@ class WakeWordDetector @Inject constructor(
     private companion object {
         val WAKE_WORD_REGEX = Regex("""(?i)\b(?:hey|ok|okay|hi)\s+copilot\b""")
         const val RESTART_DELAY_MS = 400L
+        const val MAX_RESTART_DELAY_MS = 4000L
         const val SILENCE_TIMEOUT_MS = 4000L
     }
 }

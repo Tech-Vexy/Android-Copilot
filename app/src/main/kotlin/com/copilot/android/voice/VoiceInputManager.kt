@@ -187,6 +187,18 @@ class VoiceInputManager @Inject constructor(
         }
     }
 
+    /**
+     * Submits already-recognized text as a user transcript — used when the
+     * wake-word listener hears "Hey Copilot <command>" in a single utterance
+     * and the command tail can be sent without a second capture window.
+     */
+    fun submitRecognizedText(text: String) {
+        if (text.isNotBlank()) {
+            Timber.d("Submitting recognized text as transcript")
+            _transcript.tryEmit(text)
+        }
+    }
+
     internal fun stopListeningFromService() {
         startRequested = false
         recognizer?.destroy()
