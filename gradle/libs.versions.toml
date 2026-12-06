@@ -25,7 +25,7 @@ json = "20250107"
 kotlinx-serialization = "1.7.3"
 shizuku = "13.1.5"
 play-services-auth = "21.3.0"
-appsearch = "1.0.0"
+appsearch = "1.1.0-alpha07"
 documentfile = "1.0.1"
 
 [libraries]
