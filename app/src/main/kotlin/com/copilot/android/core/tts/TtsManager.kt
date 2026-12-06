@@ -14,8 +14,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import timber.log.Timber
 import java.util.Locale
 import java.util.UUID
@@ -52,7 +54,26 @@ class TtsManager @Inject constructor(
     private var currentOnFinished: (() -> Unit)? = null
     private var speechRequestGeneration = 0L
 
+    /**
+     * Cached TTS preferences so hot paths ([beginSpeechStream],
+     * [speakIfAuto]) can gate synchronously — the flows are only collected
+     * asynchronously and defaults match [CopilotPreferences].
+     */
+    @Volatile
+    private var ttsEnabled = true
+
+    @Volatile
+    private var ttsAuto = true
+
     init {
+        scope.launch {
+            combine(preferences.isTtsEnabled, preferences.isTtsAuto) { enabled, auto ->
+                enabled to auto
+            }.collect { (enabled, auto) ->
+                ttsEnabled = enabled
+                ttsAuto = auto
+            }
+        }
         scope.launch {
             preferences.speechLanguage.collect { tag ->
                 val locale = tag.takeIf { it.isNotBlank() }
@@ -125,6 +146,11 @@ class TtsManager @Inject constructor(
             try {
                 if (requestGeneration != speechRequestGeneration) return@launch
                 if (!preferences.isTtsEnabled.first()) {
+                    // beginSpeechRequest already marked the manager busy —
+                    // release it or isBusy stays true forever and the voice
+                    // session / wake-word gates never reopen the mic.
+                    _isSpeaking.value = false
+                    _isBusy.value = false
                     onFinished?.invoke()
                     return@launch
                 }
@@ -156,7 +182,12 @@ class TtsManager @Inject constructor(
             }
         }
         try {
-            if (!initialisation.await() || requestGeneration != speechRequestGeneration) {
+            // Some OEM TTS engines never invoke the init callback — don't
+            // let isBusy wedge the voice pipeline waiting on it.
+            val ready = withTimeoutOrNull(TTS_INIT_TIMEOUT_MS) {
+                initialisation.await()
+            } == true
+            if (!ready || requestGeneration != speechRequestGeneration) {
                 notifyFinished()
                 return
             }
@@ -190,33 +221,26 @@ class TtsManager @Inject constructor(
      * Begins a token-to-speech stream for an in-flight agent response. Deltas
      * are buffered and spoken in full when [endSpeechStream] is called.
      * No-ops when TTS is disabled — callers may invoke unconditionally.
+     *
+     * Stream state is set synchronously: [appendSpeechDelta] and
+     * [endSpeechStream] run on the caller's thread and must observe
+     * [streamActive] immediately, otherwise early deltas are dropped and a
+     * fast [endSpeechStream] leaves an orphaned stream that pins isBusy and
+     * keeps the barge-in AudioRecord hot forever.
      */
     fun beginSpeechStream() {
         if (streamActive) return
         val requestGeneration = beginSpeechRequest()
-        scope.launch {
-            try {
-                if (!preferences.isTtsEnabled.first() ||
-                    !preferences.isTtsAuto.first() ||
-                    requestGeneration != speechRequestGeneration
-                ) {
-                    _isBusy.value = false
-                    return@launch
-                }
-                streamBuffer.setLength(0)
-                streamGeneration = requestGeneration
-                streamActive = true
-                _isSpeaking.value = true
-                startBargeIn(requestGeneration)
-            } catch (e: Exception) {
-                Timber.w(e, "Speech stream start failed")
-                streamActive = false
-                if (requestGeneration == speechRequestGeneration) {
-                    _isSpeaking.value = false
-                    _isBusy.value = false
-                }
-            }
+        if (!ttsEnabled || !ttsAuto) {
+            _isSpeaking.value = false
+            _isBusy.value = false
+            return
         }
+        streamBuffer.setLength(0)
+        streamGeneration = requestGeneration
+        streamActive = true
+        _isSpeaking.value = true
+        startBargeIn(requestGeneration)
     }
 
     /** Appends an LLM text delta to the active speech stream buffer. */
@@ -245,18 +269,11 @@ class TtsManager @Inject constructor(
     fun speakIfAuto(text: String) {
         if (text.isBlank()) return
         val requestGeneration = beginSpeechRequest()
-        scope.launch {
-            try {
-                if (preferences.isTtsAuto.first() && requestGeneration == speechRequestGeneration) {
-                    queueSpeech(text, requestGeneration, null)
-                } else if (requestGeneration == speechRequestGeneration) {
-                    _isBusy.value = false
-                }
-            } catch (e: Exception) {
-                if (requestGeneration == speechRequestGeneration) _isBusy.value = false
-                Timber.w(e, "Could not check automatic speech preference")
-            }
+        if (!ttsAuto) {
+            _isBusy.value = false
+            return
         }
+        queueSpeech(text, requestGeneration, null)
     }
 
     fun stop() {
@@ -314,5 +331,10 @@ class TtsManager @Inject constructor(
         stop()
         _isBusy.value = true
         return speechRequestGeneration
+    }
+
+    private companion object {
+        /** Upper bound on waiting for the platform TTS engine to initialise. */
+        const val TTS_INIT_TIMEOUT_MS = 5_000L
     }
 }

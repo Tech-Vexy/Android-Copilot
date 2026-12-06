@@ -39,11 +39,13 @@ class CopilotVoiceInteractionSessionService : VoiceInteractionSessionService() {
                 Timber.w("Could not start CopilotService for assist invocation")
             }
             overlayManager.show()
+            voiceInputManager.setSessionActive(true)
             voiceInputManager.startListening()
         }
 
         override fun onHide() {
             Timber.i("Voice interaction session hidden")
+            voiceInputManager.setSessionActive(false)
             voiceInputManager.stopListening()
         }
     }

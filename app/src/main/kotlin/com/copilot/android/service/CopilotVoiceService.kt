@@ -31,6 +31,7 @@ class CopilotVoiceService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        running = true
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED
         ) {
@@ -72,6 +73,7 @@ class CopilotVoiceService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        running = false
         voiceInputManager.stopListeningFromService()
         super.onDestroy()
     }
@@ -105,12 +107,24 @@ class CopilotVoiceService : Service() {
         const val ACTION_START = "com.copilot.android.START_VOICE_CAPTURE"
         const val ACTION_STOP = "com.copilot.android.STOP_VOICE_CAPTURE"
 
+        /** Whether the service instance currently exists in this process. */
+        @Volatile
+        private var running = false
+
         fun start(context: Context): Boolean = try {
             // Don't chain setAction(): in local unit tests android.jar stubs
             // return null for non-void methods, which would null the intent.
             val intent = Intent(context, CopilotVoiceService::class.java)
             intent.action = ACTION_START
-            ContextCompat.startForegroundService(context, intent)
+            if (running) {
+                // Warm path: the service is already foreground, so a plain
+                // startService delivers onStartCommand without re-entering
+                // the background FGS-start path that can reject microphone
+                // types while the app is backgrounded.
+                context.startService(intent)
+            } else {
+                ContextCompat.startForegroundService(context, intent)
+            }
             true
         } catch (e: Exception) {
             Timber.e(e, "Could not request voice capture")
@@ -118,6 +132,7 @@ class CopilotVoiceService : Service() {
         }
 
         fun stop(context: Context) {
+            if (!running) return
             try {
                 val intent = Intent(context, CopilotVoiceService::class.java)
                 intent.action = ACTION_STOP
