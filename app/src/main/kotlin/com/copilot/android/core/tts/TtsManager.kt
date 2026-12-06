@@ -25,6 +25,9 @@ import javax.inject.Singleton
 /**
  * Manages Android TTS for agent voice responses.
  *
+ * All spoken text passes through [SpeechSanitizer] so markdown, emoji and
+ * other symbols the model emits for readers are never read aloud.
+ *
  * Usage:
  *  - [speak] — speak a text string; respects user TTS preference
  *  - [stop] — interrupt current speech
@@ -34,7 +37,6 @@ import javax.inject.Singleton
 class TtsManager @Inject constructor(
     @ApplicationContext private val context: Context,
     private val preferences: CopilotPreferences,
-    private val phononTts: PhononTtsEngine,
     private val voiceInputManager: VoiceInputManager,
     private val bargeInDetector: BargeInDetector,
 ) {
@@ -47,26 +49,10 @@ class TtsManager @Inject constructor(
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
     private var currentUtteranceId: String? = null
+    private var currentOnFinished: (() -> Unit)? = null
     private var speechRequestGeneration = 0L
-    private var phononChecked = false
-    private var phononUsable = false
-
-    // Token-to-speech stream state: deltas are buffered so the platform-TTS
-    // fallback can still speak the full text if Phonon isn't available.
-    private var streamActive = false
-    private var streamUsesPhonon = false
-    private var streamGeneration = -1L
-    private val streamBuffer = StringBuilder()
-
-    /** Word-level timestamps from the Phonon engine (empty on platform TTS). */
-    val spokenWords = phononTts.spokenWords
 
     init {
-        scope.launch {
-            preferences.ttsVoiceId.collect { id ->
-                if (id.isNotBlank()) phononTts.voiceId = id
-            }
-        }
         scope.launch {
             preferences.speechLanguage.collect { tag ->
                 val locale = tag.takeIf { it.isNotBlank() }
@@ -120,27 +106,79 @@ class TtsManager @Inject constructor(
         }
     }
 
-    fun speak(text: String) {
-        if (text.isBlank()) return
+    /**
+     * Speaks [text] aloud (sanitized for speech). [onFinished] runs exactly
+     * once when playback completes, is skipped, or fails to queue — callers
+     * can use it to chain actions like starting the microphone.
+     */
+    fun speak(text: String, onFinished: (() -> Unit)? = null) {
+        if (text.isBlank()) {
+            onFinished?.invoke()
+            return
+        }
         val requestGeneration = beginSpeechRequest()
-        queueSpeech(text, requestGeneration)
+        queueSpeech(text, requestGeneration, onFinished)
     }
 
-    private fun queueSpeech(text: String, requestGeneration: Long) {
+    private fun queueSpeech(text: String, requestGeneration: Long, onFinished: (() -> Unit)?) {
         scope.launch {
             try {
-                if (!preferences.isTtsEnabled.first() || requestGeneration != speechRequestGeneration) {
+                if (requestGeneration != speechRequestGeneration) return@launch
+                if (!preferences.isTtsEnabled.first()) {
+                    onFinished?.invoke()
                     return@launch
                 }
-                if (ensurePhonon()) {
-                    speakWithPhonon(text, requestGeneration)
-                } else {
-                    speakWithPlatformTts(text, requestGeneration)
-                }
+                speakWithPlatformTts(text, requestGeneration, onFinished)
             } catch (e: Exception) {
                 Timber.w(e, "Could not queue TTS speech")
                 if (requestGeneration == speechRequestGeneration) {
                     currentUtteranceId = null
+                    currentOnFinished = null
+                    _isSpeaking.value = false
+                    _isBusy.value = false
+                    onFinished?.invoke()
+                }
+            }
+        }
+    }
+
+    private suspend fun speakWithPlatformTts(
+        text: String,
+        requestGeneration: Long,
+        onFinished: (() -> Unit)? = null,
+    ) {
+        var queued = false
+        var finishedNotified = false
+        fun notifyFinished() {
+            if (!finishedNotified) {
+                finishedNotified = true
+                onFinished?.invoke()
+            }
+        }
+        try {
+            if (!initialisation.await() || requestGeneration != speechRequestGeneration) {
+                notifyFinished()
+                return
+            }
+            val clean = SpeechSanitizer.sanitize(text)
+            if (clean.isBlank()) {
+                notifyFinished()
+                return
+            }
+            val utteranceId = UUID.randomUUID().toString()
+            val engine = tts ?: return
+            currentUtteranceId = utteranceId
+            currentOnFinished = onFinished
+            queued = engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, utteranceId) != TextToSpeech.ERROR
+            if (queued) startBargeIn(requestGeneration)
+        } catch (e: Exception) {
+            Timber.w(e, "Could not queue TTS speech")
+        } finally {
+            if (!queued) {
+                notifyFinished()
+                if (requestGeneration == speechRequestGeneration) {
+                    currentUtteranceId = null
+                    currentOnFinished = null
                     _isSpeaking.value = false
                     _isBusy.value = false
                 }
@@ -148,54 +186,10 @@ class TtsManager @Inject constructor(
         }
     }
 
-    /** Lazily probes the Phonon engine once; falls back permanently on failure. */
-    private suspend fun ensurePhonon(): Boolean {
-        if (phononChecked) return phononUsable
-        phononUsable = phononTts.ensureReady()
-        phononChecked = true
-        if (!phononUsable) Timber.i("Phonon TTS unavailable — using platform TTS")
-        return phononUsable
-    }
-
-    private fun speakWithPhonon(text: String, requestGeneration: Long) {
-        if (requestGeneration != speechRequestGeneration) return
-        currentUtteranceId = PHONON_UTTERANCE_ID
-        _isSpeaking.value = true
-        startBargeIn(requestGeneration)
-        phononTts.speak(text) {
-            scope.launch {
-                if (requestGeneration == speechRequestGeneration) {
-                    finishUtterance(PHONON_UTTERANCE_ID)
-                }
-            }
-        }
-    }
-
-    private suspend fun speakWithPlatformTts(text: String, requestGeneration: Long) {
-        var queued = false
-        try {
-            if (!initialisation.await() || requestGeneration != speechRequestGeneration) return
-            val utteranceId = UUID.randomUUID().toString()
-            val engine = tts ?: return
-            currentUtteranceId = utteranceId
-            queued = engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId) != TextToSpeech.ERROR
-            if (queued) startBargeIn(requestGeneration)
-        } catch (e: Exception) {
-            Timber.w(e, "Could not queue TTS speech")
-        } finally {
-            if (!queued && requestGeneration == speechRequestGeneration) {
-                currentUtteranceId = null
-                _isSpeaking.value = false
-                _isBusy.value = false
-            }
-        }
-    }
-
     /**
      * Begins a token-to-speech stream for an in-flight agent response. Deltas
-     * are pushed to Phonon as they arrive via [appendSpeechDelta]; call
-     * [endSpeechStream] when the response completes. No-ops when TTS is
-     * disabled — callers may invoke unconditionally.
+     * are buffered and spoken in full when [endSpeechStream] is called.
+     * No-ops when TTS is disabled — callers may invoke unconditionally.
      */
     fun beginSpeechStream() {
         if (streamActive) return
@@ -212,26 +206,8 @@ class TtsManager @Inject constructor(
                 streamBuffer.setLength(0)
                 streamGeneration = requestGeneration
                 streamActive = true
-                if (ensurePhonon() && phononTts.beginStream {
-                        scope.launch {
-                            if (requestGeneration == speechRequestGeneration) {
-                                streamActive = false
-                                finishUtterance(PHONON_UTTERANCE_ID)
-                            }
-                        }
-                    }
-                ) {
-                    streamUsesPhonon = true
-                    currentUtteranceId = PHONON_UTTERANCE_ID
-                    _isSpeaking.value = true
-                    startBargeIn(requestGeneration)
-                } else {
-                    // Buffered fallback: speak once at endSpeechStream.
-                    streamUsesPhonon = false
-                    currentUtteranceId = PHONON_UTTERANCE_ID
-                    _isSpeaking.value = true
-                    startBargeIn(requestGeneration)
-                }
+                _isSpeaking.value = true
+                startBargeIn(requestGeneration)
             } catch (e: Exception) {
                 Timber.w(e, "Speech stream start failed")
                 streamActive = false
@@ -243,36 +219,26 @@ class TtsManager @Inject constructor(
         }
     }
 
-    /** Appends an LLM text delta to the active speech stream. */
+    /** Appends an LLM text delta to the active speech stream buffer. */
     fun appendSpeechDelta(delta: String) {
         if (!streamActive || delta.isEmpty()) return
         streamBuffer.append(delta)
-        if (streamUsesPhonon) phononTts.appendStreamText(delta)
     }
 
     /**
-     * Ends the speech stream. [fullText] is the complete response — used for
-     * the platform-TTS fallback and as a safety net if no deltas arrived.
+     * Ends the speech stream. [fullText] is the complete response — used as a
+     * safety net if no deltas arrived.
      */
     fun endSpeechStream(fullText: String) {
         if (!streamActive) return
         streamActive = false
         val requestGeneration = streamGeneration
-        val usesPhonon = streamUsesPhonon
-        streamUsesPhonon = false
-        val bufferedText = streamBuffer.toString()
+        val text = streamBuffer.toString().ifBlank { fullText }
         streamBuffer.setLength(0)
-        if (usesPhonon) {
-            phononTts.finishStream()
-            // Playback completion arrives via the onFinished callback wired
-            // in beginSpeechStream.
+        if (text.isNotBlank() && requestGeneration == speechRequestGeneration) {
+            scope.launch { speakWithPlatformTts(text, requestGeneration) }
         } else {
-            val text = bufferedText.ifBlank { fullText }
-            if (text.isNotBlank() && requestGeneration == speechRequestGeneration) {
-                scope.launch { speakWithPlatformTts(text, requestGeneration) }
-            } else {
-                finishUtterance(PHONON_UTTERANCE_ID)
-            }
+            finishUtterance(currentUtteranceId)
         }
     }
 
@@ -282,7 +248,7 @@ class TtsManager @Inject constructor(
         scope.launch {
             try {
                 if (preferences.isTtsAuto.first() && requestGeneration == speechRequestGeneration) {
-                    queueSpeech(text, requestGeneration)
+                    queueSpeech(text, requestGeneration, null)
                 } else if (requestGeneration == speechRequestGeneration) {
                     _isBusy.value = false
                 }
@@ -296,11 +262,10 @@ class TtsManager @Inject constructor(
     fun stop() {
         speechRequestGeneration++
         streamActive = false
-        streamUsesPhonon = false
         streamBuffer.setLength(0)
         currentUtteranceId = null
+        currentOnFinished = null
         bargeInDetector.stop()
-        phononTts.stop()
         runCatching { tts?.stop() }
         _isSpeaking.value = false
         _isBusy.value = false
@@ -308,19 +273,27 @@ class TtsManager @Inject constructor(
 
     fun destroy() {
         stop()
-        phononTts.close()
         tts?.shutdown()
         tts = null
     }
 
     private fun finishUtterance(utteranceId: String?) {
         if (utteranceId == currentUtteranceId) {
+            val onFinished = currentOnFinished
             currentUtteranceId = null
+            currentOnFinished = null
             bargeInDetector.stop()
             _isSpeaking.value = false
             _isBusy.value = false
+            onFinished?.invoke()
         }
     }
+
+    // Token-to-speech stream state: deltas are buffered until the full
+    // response arrives, then spoken as a single utterance.
+    private var streamActive = false
+    private var streamGeneration = -1L
+    private val streamBuffer = StringBuilder()
 
     /**
      * Arms the barge-in detector while [requestGeneration]'s speech plays.
@@ -341,9 +314,5 @@ class TtsManager @Inject constructor(
         stop()
         _isBusy.value = true
         return speechRequestGeneration
-    }
-
-    private companion object {
-        const val PHONON_UTTERANCE_ID = "phonon"
     }
 }

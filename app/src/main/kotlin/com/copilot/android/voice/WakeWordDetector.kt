@@ -19,7 +19,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,7 +47,6 @@ import javax.inject.Singleton
 class WakeWordDetector @Inject constructor(
     @ApplicationContext private val context: Context,
     private val voiceInputManager: VoiceInputManager,
-    private val liveVoiceManager: LiveVoiceManager,
     private val preferences: CopilotPreferences,
     private val ttsManager: TtsManager,
 ) {
@@ -82,9 +80,8 @@ class WakeWordDetector @Inject constructor(
                 voiceInputManager.isListening,
                 voiceInputManager.isAssistantActive,
                 ttsManager.isBusy,
-                liveVoiceManager.isActive,
-            ) { enabled, listening, assistantActive, ttsBusy, liveActive ->
-                enabled && !listening && !assistantActive && !ttsBusy && !liveActive
+            ) { enabled, listening, assistantActive, ttsBusy ->
+                enabled && !listening && !assistantActive && !ttsBusy
             }
                 .distinctUntilChanged()
                 .collect { shouldListen ->
@@ -143,11 +140,7 @@ class WakeWordDetector @Inject constructor(
                     Timber.i("Wake word detected")
                     stopRecognition()
                     scope.launch {
-                        if (preferences.isLiveVoiceEnabled.first()) {
-                            liveVoiceManager.startSession()
-                        } else {
-                            voiceInputManager.startListening()
-                        }
+                        voiceInputManager.startListening()
                     }
                 }
             }

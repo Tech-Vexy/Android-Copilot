@@ -26,7 +26,7 @@ import javax.inject.Singleton
  * high-priority notifications with Confirm/Cancel action buttons.
  *
  * The overlay card remains the primary surface, but it is a small window that
- * is easy to miss — especially while the Live voice session owns the mic.
+ * is easy to miss — especially while voice capture owns the mic.
  * These notifications give a system-level confirmation path that works even
  * when the overlay is collapsed or another app is foreground.
  *

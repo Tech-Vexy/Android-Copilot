@@ -4,9 +4,6 @@
     @com.google.adk.tools.Tool *;
 }
 
-# Keep ML Kit GenAI
--keep class com.google.mlkit.genai.** { *; }
-
 # Keep Firebase AI Logic
 -keep class com.google.firebase.ai.** { *; }
 
