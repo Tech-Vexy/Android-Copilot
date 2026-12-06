@@ -222,10 +222,10 @@ class FilesIndexManager @Inject constructor(
         }
     }
 
-    private fun walk(
+    private suspend fun walk(
         dir: DocumentFile,
         prefix: String,
-        onFile: (DocumentFile, String) -> Boolean,
+        onFile: suspend (DocumentFile, String) -> Boolean,
     ) {
         dir.listFiles().forEach { child ->
             val name = child.name ?: return@forEach
@@ -295,22 +295,22 @@ class FilesIndexManager @Inject constructor(
         if (schemaEnsured) return
         val stringProp = { name: String, indexed: Boolean ->
             AppSearchSchema.StringPropertyConfig.Builder(name)
-                .setCardinality(AppSearchSchema.PropertyConfig.Cardinality.CARDINALITY_OPTIONAL)
+                .setCardinality(AppSearchSchema.PropertyConfig.CARDINALITY_OPTIONAL)
                 .setIndexingType(
-                    if (indexed) AppSearchSchema.StringPropertyConfig.IndexingType.INDEXING_TYPE_EXACT_TERMS
-                    else AppSearchSchema.StringPropertyConfig.IndexingType.INDEXING_TYPE_NONE,
+                    if (indexed) AppSearchSchema.StringPropertyConfig.INDEXING_TYPE_EXACT_TERMS
+                    else AppSearchSchema.StringPropertyConfig.INDEXING_TYPE_NONE,
                 )
                 .setTokenizerType(
-                    if (indexed) AppSearchSchema.StringPropertyConfig.TokenizerType.TOKENIZER_TYPE_PLAIN
-                    else AppSearchSchema.StringPropertyConfig.TokenizerType.TOKENIZER_TYPE_NONE,
+                    if (indexed) AppSearchSchema.StringPropertyConfig.TOKENIZER_TYPE_PLAIN
+                    else AppSearchSchema.StringPropertyConfig.TOKENIZER_TYPE_NONE,
                 )
                 .build()
         }
         val schema = AppSearchSchema.Builder(SCHEMA_TYPE)
-            .addProperty(stringProp(PROP_FILE_NAME, indexed = true))
-            .addProperty(stringProp(PROP_REL_PATH, indexed = true))
-            .addProperty(stringProp(PROP_CONTENT_URI, indexed = false))
-            .addProperty(stringProp(PROP_CONTENT, indexed = true))
+            .addProperty(stringProp(PROP_FILE_NAME, true))
+            .addProperty(stringProp(PROP_REL_PATH, true))
+            .addProperty(stringProp(PROP_CONTENT_URI, false))
+            .addProperty(stringProp(PROP_CONTENT, true))
             .build()
         withContext(Dispatchers.IO) {
             appSearch.setSchemaAsync(SetSchemaRequest.Builder().addSchemas(schema).build()).get()
@@ -349,13 +349,17 @@ class FilesIndexManager @Inject constructor(
     }
 
     private fun toDocument(relativePath: String, file: DocumentFile, content: String): GenericDocument {
-        return GenericDocument.Builder(INDEX_NAMESPACE, docId(relativePath), SCHEMA_TYPE)
+        return FileDocumentBuilder(INDEX_NAMESPACE, docId(relativePath), SCHEMA_TYPE)
             .setPropertyString(PROP_FILE_NAME, file.name ?: relativePath.substringAfterLast('/'))
             .setPropertyString(PROP_REL_PATH, relativePath)
             .setPropertyString(PROP_CONTENT_URI, file.uri.toString())
             .setPropertyString(PROP_CONTENT, content)
             .build()
     }
+
+    /** Concrete self-type so [GenericDocument.Builder]'s fluent setters chain in Kotlin. */
+    private class FileDocumentBuilder(namespace: String, id: String, schemaType: String) :
+        GenericDocument.Builder<FileDocumentBuilder>(namespace, id, schemaType)
 
     private fun docId(relativePath: String): String {
         val digest = MessageDigest.getInstance("SHA-1").digest(relativePath.toByteArray())
