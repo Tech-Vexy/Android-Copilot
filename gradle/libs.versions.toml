@@ -62,6 +62,7 @@ coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutin
 # Firebase
 firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebase-bom" }
 firebase-ai = { group = "com.google.firebase", name = "firebase-ai", version = "18.1.0" }
+firebase-crashlytics = { group = "com.google.firebase", name = "firebase-crashlytics" }
 # Google Play services (fused location)
 play-services-location = { group = "com.google.android.gms", name = "play-services-location", version = "21.3.0" }
 # ML Kit GenAI Speech Recognition
@@ -92,4 +93,5 @@ kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "ko
 hilt = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 google-services = { id = "com.google.gms.google-services", version.ref = "google-services" }
+firebase-crashlytics = { id = "com.google.firebase.crashlytics", version = "3.0.6" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }

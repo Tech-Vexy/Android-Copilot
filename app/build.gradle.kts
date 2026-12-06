@@ -5,11 +5,13 @@ plugins {
     alias(libs.plugins.hilt)
     alias(libs.plugins.ksp)
     alias(libs.plugins.google.services) apply false
+    alias(libs.plugins.firebase.crashlytics) apply false
     alias(libs.plugins.kotlin.serialization)
 }
 
 if (file("google-services.json").exists()) {
     apply(plugin = "com.google.gms.google-services")
+    apply(plugin = "com.google.firebase.crashlytics")
 }
 
 val releaseKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
@@ -63,6 +65,12 @@ android {
         versionName = "1.0.0"
 
         testInstrumentationRunner = "com.copilot.android.HiltTestRunner"
+
+        buildConfigField(
+            "String",
+            "GEMINI_MODEL",
+            "\"${System.getenv("GEMINI_MODEL") ?: "gemini-4-hydrogen"}\"",
+        )
     }
 
     buildTypes {
@@ -164,6 +172,7 @@ dependencies {
     // Firebase BOM + AI Logic (hybrid inference)
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.ai)
+    implementation(libs.firebase.crashlytics)
 
     // Google Play services (fused location provider)
     implementation(libs.play.services.location)

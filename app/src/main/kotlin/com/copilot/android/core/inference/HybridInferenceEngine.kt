@@ -3,6 +3,7 @@
 package com.copilot.android.core.inference
 
 import android.graphics.Bitmap
+import com.copilot.android.BuildConfig
 import com.copilot.android.core.InferenceSource
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -51,14 +52,14 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
      */
     private val chatModel by lazy {
         firebaseAI.generativeModel(
-            modelName = MODEL_NAME,
+            modelName = BuildConfig.GEMINI_MODEL,
             tools = listOf(agentTool),
         )
     }
 
     private val fastModel by lazy {
         firebaseAI.generativeModel(
-            modelName = MODEL_NAME,
+            modelName = BuildConfig.GEMINI_MODEL,
         )
     }
 
@@ -67,7 +68,7 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
      */
     private val groundedModel by lazy {
         firebaseAI.generativeModel(
-            modelName = MODEL_NAME,
+            modelName = BuildConfig.GEMINI_MODEL,
             tools = listOf(Tool.googleSearch(), Tool.urlContext()),
         )
     }
@@ -196,8 +197,6 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
     }
 
     private companion object {
-        const val MODEL_NAME = "gemini-4-hydrogen"
-
         /** Whole-stream timeout — covers slow first tokens and stalls. */
         const val STREAM_TIMEOUT_MS = 90_000L
     }
