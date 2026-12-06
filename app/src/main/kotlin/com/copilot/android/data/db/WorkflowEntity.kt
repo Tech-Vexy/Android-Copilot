@@ -22,6 +22,8 @@ data class WorkflowEntity(
     @ColumnInfo(name = "last_run_at") val lastRunAt: Long? = null,
     @ColumnInfo(name = "run_count") val runCount: Int = 0,
     @ColumnInfo(name = "is_llm_planned") val isLlmPlanned: Boolean = false,
+    /** Daily run time "HH:mm" (24h); null = no schedule. */
+    @ColumnInfo(name = "schedule_time") val scheduleTime: String? = null,
 )
 
 @Dao
@@ -34,6 +36,9 @@ interface WorkflowDao {
 
     @Query("SELECT * FROM workflows WHERE lower(name) = lower(:name) LIMIT 1")
     suspend fun findByName(name: String): WorkflowEntity?
+
+    @Query("SELECT * FROM workflows WHERE schedule_time IS NOT NULL")
+    suspend fun getScheduled(): List<WorkflowEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(workflow: WorkflowEntity)

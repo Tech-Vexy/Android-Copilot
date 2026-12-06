@@ -157,6 +157,8 @@ dependencies {
 
     // DataStore — preferences & onboarding state
     implementation(libs.datastore.preferences)
+    implementation(libs.work.runtime)
+    implementation(libs.hilt.work)
 
     // Hilt — dependency injection
     implementation(libs.hilt.android)

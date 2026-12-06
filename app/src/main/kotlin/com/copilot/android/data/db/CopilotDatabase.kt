@@ -9,7 +9,7 @@ import android.content.Context
 
 @Database(
     entities = [WorkflowEntity::class, MemoryEntity::class, AuditLogEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -30,7 +30,7 @@ abstract class CopilotDatabase : RoomDatabase() {
                     context.applicationContext,
                     CopilotDatabase::class.java,
                     DATABASE_NAME
-                ).addMigrations(MIGRATION_1_2).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { INSTANCE = it }
             }
     }
 
@@ -47,6 +47,13 @@ abstract class CopilotDatabase : RoomDatabase() {
                     "`result_summary` TEXT NOT NULL, " +
                     "`risk_tier` TEXT NOT NULL)",
             )
+        }
+    }
+
+    /** v2 → v3: adds workflows.schedule_time for daily scheduled runs. */
+    val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+        override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE `workflows` ADD COLUMN `schedule_time` TEXT")
         }
     }
 }

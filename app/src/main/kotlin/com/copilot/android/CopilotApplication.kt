@@ -4,8 +4,10 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
+import com.copilot.android.agent.workflow.WorkflowScheduler
 import com.copilot.android.core.security.SensitiveAppGuard
 import com.copilot.android.core.shizuku.ShizukuManager
+import com.copilot.android.data.db.WorkflowDao
 import com.copilot.android.data.prefs.CopilotPreferences
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +26,12 @@ class CopilotApplication : Application() {
     @Inject
     lateinit var shizukuManager: ShizukuManager
 
+    @Inject
+    lateinit var workflowDao: WorkflowDao
+
+    @Inject
+    lateinit var workflowScheduler: WorkflowScheduler
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override fun onCreate() {
@@ -32,6 +40,15 @@ class CopilotApplication : Application() {
         createNotificationChannels()
         shizukuManager.initialise()
         syncProtectedPackages()
+        rescheduleWorkflows()
+    }
+
+    /** Re-arms daily workflow schedules so they survive process restarts. */
+    private fun rescheduleWorkflows() {
+        appScope.launch {
+            runCatching { workflowScheduler.rescheduleAll(workflowDao) }
+                .onFailure { Timber.w(it, "Failed to reschedule workflows") }
+        }
     }
 
     private fun initTimber() {
