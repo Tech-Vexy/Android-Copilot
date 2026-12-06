@@ -71,4 +71,9 @@ class SettingsViewModel @Inject constructor(
 
     /** Wipes all persisted chat history and starts a fresh session. */
     fun clearChatHistory() = agentRunner.clearHistory()
+
+    /** Marks onboarding incomplete so the setup walkthrough runs again. */
+    fun replayOnboarding() = viewModelScope.launch {
+        preferences.setOnboardingComplete(false)
+    }
 }

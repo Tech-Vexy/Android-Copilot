@@ -3,6 +3,8 @@ package com.copilot.android.ui.settings
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -36,6 +38,7 @@ import com.copilot.android.ui.theme.glassBackground
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit,
+    onReplayOnboarding: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -60,10 +63,12 @@ fun SettingsScreen(
     var isAssistantDefault by remember { mutableStateOf(isCopilotAssistant(context)) }
     var adminStatus by remember { mutableStateOf(deviceAdminStatus(context)) }
     var confirmClearHistory by remember { mutableStateOf(false) }
+    var isBatteryUnrestricted by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
 
     fun refreshAssistantState() {
         isAssistantDefault = isCopilotAssistant(context)
         adminStatus = deviceAdminStatus(context)
+        isBatteryUnrestricted = isIgnoringBatteryOptimizations(context)
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -156,6 +161,22 @@ fun SettingsScreen(
                     status = adminStatus,
                     onEnable = {
                         context.startActivity(deviceAdminActivationIntent(context))
+                    },
+                )
+            }
+            item {
+                BatteryOptimizationRow(
+                    isUnrestricted = isBatteryUnrestricted,
+                    onFix = {
+                        // Direct exemption request first; fall back to the
+                        // battery-optimization settings list if it can't resolve.
+                        val direct = Intent(
+                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            Uri.parse("package:${context.packageName}"),
+                        )
+                        val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                        runCatching { context.startActivity(direct) }
+                            .onFailure { context.startActivity(fallback) }
                     },
                 )
             }
@@ -380,6 +401,21 @@ fun SettingsScreen(
                     headlineContent = { Text("Android Copilot") },
                     supportingContent = { Text("Version 1.0.0 — Kotlin + ADK 1.0 + Firebase AI Logic") },
                     leadingContent = { Icon(Icons.Outlined.Info, null) },
+                )
+            }
+            item {
+                ListItem(
+                    headlineContent = { Text("Replay setup") },
+                    supportingContent = { Text("Re-run the onboarding permission walkthrough") },
+                    leadingContent = { Icon(Icons.Outlined.Assistant, null) },
+                    trailingContent = {
+                        TextButton(onClick = {
+                            viewModel.replayOnboarding()
+                            onReplayOnboarding()
+                        }) {
+                            Text("Start")
+                        }
+                    },
                 )
             }
         }
@@ -636,6 +672,41 @@ private fun deviceAdminActivationIntent(context: android.content.Context): Inten
                 "when provisioned as device owner, reboot or wipe the device.",
         )
     }
+
+@Composable
+private fun BatteryOptimizationRow(isUnrestricted: Boolean, onFix: () -> Unit) {
+    val enabled = isUnrestricted
+    ListItem(
+        headlineContent = { Text("Battery optimization") },
+        supportingContent = {
+            Text(
+                if (enabled) {
+                    "Exempt — Copilot can keep the assistant and wake word alive"
+                } else {
+                    "Not exempt — OEMs may kill Copilot in the background"
+                },
+            )
+        },
+        leadingContent = { Icon(Icons.Outlined.BatteryChargingFull, null) },
+        trailingContent = {
+            if (enabled) {
+                Icon(
+                    Icons.Outlined.CheckCircle,
+                    contentDescription = "Exempt",
+                    tint = MaterialTheme.colorScheme.tertiary,
+                )
+            } else {
+                TextButton(onClick = onFix) { Text("Exempt") }
+            }
+        },
+        modifier = Modifier.clickable(enabled = !enabled, onClick = onFix),
+    )
+}
+
+private fun isIgnoringBatteryOptimizations(context: android.content.Context): Boolean {
+    val power = context.getSystemService(PowerManager::class.java) ?: return true
+    return power.isIgnoringBatteryOptimizations(context.packageName)
+}
 
 private fun isCopilotAssistant(context: android.content.Context): Boolean {
     // The active assistant's VoiceInteractionService component is published in

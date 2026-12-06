@@ -49,6 +49,10 @@
     <!-- Notifications -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Keep the assistant alive: sticky FGS + wake word need exemption from -->
+    <!-- Doze/app-standby on aggressive OEM builds. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
     <!-- Device state -->
     <uses-permission android:name="android.permission.QUERY_ADVANCED_PROTECTION_MODE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
