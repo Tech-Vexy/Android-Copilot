@@ -130,7 +130,7 @@ class DeviceAdminManager @Inject constructor(
         // plain admins fall through to the Shizuku shell path.
         if (isDeviceOwner()) {
             return try {
-                devicePolicyManager?.reboot(adminComponent, null)
+                devicePolicyManager?.reboot(adminComponent)
                 ActionResult.Success("Reboot requested")
             } catch (e: SecurityException) {
                 Timber.w(e, "dpm.reboot denied")
