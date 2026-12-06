@@ -9,6 +9,7 @@ import com.copilot.android.CopilotApplication
 import com.copilot.android.R
 import com.copilot.android.agent.orchestrator.AgentRunner
 import com.copilot.android.core.PendingAction
+import com.copilot.android.core.security.SensitiveAppGuard
 import com.copilot.android.ui.MainActivity
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -83,10 +84,18 @@ class ConfirmationNotifier @Inject constructor(
                     "Copilot needs confirmation"
                 },
             )
-            .setContentText(action.title)
+            // Notification shade is a wider audience than the overlay — scrub
+            // OTP/card-like digit runs from whatever args the action carries.
+            .setContentText(SensitiveAppGuard.redactForDisplay(action.title))
             .setStyle(
                 NotificationCompat.BigTextStyle()
-                    .bigText(if (action.detail.isBlank()) action.title else "${action.title}\n${action.detail}"),
+                    .bigText(
+                        if (action.detail.isBlank()) {
+                            SensitiveAppGuard.redactForDisplay(action.title)
+                        } else {
+                            SensitiveAppGuard.redactForDisplay("${action.title}\n${action.detail}")
+                        },
+                    ),
             )
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)

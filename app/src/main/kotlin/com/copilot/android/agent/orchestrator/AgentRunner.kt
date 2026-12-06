@@ -120,6 +120,16 @@ class AgentRunner @Inject constructor(
     // -----------------------------------------------------------------------
 
     /**
+     * Current session id for persistence. [sessionIdDeferred] only gates the
+     * one-time restore; after that the live [sessionId] property is the source
+     * of truth so [startNewSession] actually redirects saves to the new file.
+     */
+    private suspend fun currentSessionId(): String {
+        sessionIdDeferred.await()
+        return sessionId
+    }
+
+    /**
      * Send a user message and stream agent response events.
      * The caller (OverlayViewModel) collects this Flow to update the UI.
      *
@@ -129,7 +139,7 @@ class AgentRunner @Inject constructor(
      * resumes from the refreshed device state.
      */
     fun sendMessage(userText: String): Flow<AgentEvent> = flow {
-        val sid = sessionIdDeferred.await()
+        val sid = currentSessionId()
 
         // Expire pending confirmations/choices older than the TTL.
         val now = System.currentTimeMillis()
@@ -778,7 +788,7 @@ class AgentRunner @Inject constructor(
         }
         _pendingActions.value = pendingActionsMap.values.toList()
 
-        val sid = sessionIdDeferred.await()
+        val sid = currentSessionId()
         val resume = pendingResumes.remove(actionId)
         val beforeSnapshot = contextProvider.snapshot.value
         val result = executeConfirmedAction(action)
@@ -849,7 +859,7 @@ class AgentRunner @Inject constructor(
             return
         }
 
-        val sid = sessionIdDeferred.await()
+        val sid = currentSessionId()
         val action = ModelAction(context.toolName, resolvedArgs)
         val beforeSnapshot = contextProvider.snapshot.value
         val outcome = handleModelAction(action, context.resume)
@@ -988,6 +998,19 @@ class AgentRunner @Inject constructor(
         Timber.i("Started new Copilot session %s", newId)
     }
 
+    /**
+     * Wipes all persisted chat history and starts a fresh session.
+     * Privacy action — there is no undo.
+     */
+    fun clearHistory() {
+        startNewSession()
+        scope.launch {
+            runCatching { sessionRepository.deleteAllSessions() }
+                .onFailure { Timber.w(it, "Failed to delete session files") }
+        }
+        Timber.i("Chat history cleared")
+    }
+
     /** Called by the UI when the user rejects a pending action. */
     fun rejectAction(actionId: String) {
         val action = pendingActionsMap.remove(actionId) ?: run {
@@ -997,7 +1020,7 @@ class AgentRunner @Inject constructor(
         pendingResumes.remove(actionId)
         _pendingActions.value = pendingActionsMap.values.toList()
         scope.launch {
-            appendAgentMessageNow("❌ Cancelled: ${action.title}", sessionIdDeferred.await())
+            appendAgentMessageNow("❌ Cancelled: ${action.title}", currentSessionId())
         }
     }
 

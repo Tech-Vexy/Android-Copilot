@@ -2,6 +2,7 @@ package com.copilot.android.ui.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.copilot.android.agent.orchestrator.AgentRunner
 import com.copilot.android.core.shizuku.ShizukuManager
 import com.copilot.android.core.tts.PhononTtsEngine
 import com.copilot.android.data.prefs.CopilotPreferences
@@ -19,6 +20,7 @@ class SettingsViewModel @Inject constructor(
     private val preferences: CopilotPreferences,
     private val phononTts: PhononTtsEngine,
     private val shizukuManager: ShizukuManager,
+    private val agentRunner: AgentRunner,
     wakeWordDetector: WakeWordDetector,
 ) : ViewModel() {
     val wakeWordEnabled: Flow<Boolean> = preferences.isWakeWordEnabled
@@ -66,4 +68,7 @@ class SettingsViewModel @Inject constructor(
         preferences.removeProtectedPackage(packageName)
     }
     fun requestShizukuPermission() = shizukuManager.requestPermission()
+
+    /** Wipes all persisted chat history and starts a fresh session. */
+    fun clearChatHistory() = agentRunner.clearHistory()
 }

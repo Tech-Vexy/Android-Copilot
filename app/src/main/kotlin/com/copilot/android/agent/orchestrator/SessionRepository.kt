@@ -79,6 +79,11 @@ class SessionRepository @Inject constructor(
         File(sessionsDir, "$sessionId.json").delete()
     }
 
+    /** Deletes every persisted session file (privacy wipe). */
+    suspend fun deleteAllSessions() = withContext(Dispatchers.IO) {
+        sessionsDir.listFiles()?.forEach { it.delete() }
+    }
+
     private companion object {
         const val MAX_SESSION_FILES = 30
     }

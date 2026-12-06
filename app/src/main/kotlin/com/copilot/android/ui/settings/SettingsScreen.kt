@@ -59,6 +59,7 @@ fun SettingsScreen(
     var isOverlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var isAssistantDefault by remember { mutableStateOf(isCopilotAssistant(context)) }
     var adminStatus by remember { mutableStateOf(deviceAdminStatus(context)) }
+    var confirmClearHistory by remember { mutableStateOf(false) }
 
     fun refreshAssistantState() {
         isAssistantDefault = isCopilotAssistant(context)
@@ -368,6 +369,9 @@ fun SettingsScreen(
                     onRemove = viewModel::removeProtectedPackage,
                 )
             }
+            item {
+                ChatHistoryItem(onClear = { confirmClearHistory = true })
+            }
 
             // ---- About ----
             item { SettingsSectionHeader("About") }
@@ -381,6 +385,45 @@ fun SettingsScreen(
         }
         }
     }
+
+    if (confirmClearHistory) {
+        AlertDialog(
+            onDismissRequest = { confirmClearHistory = false },
+            title = { Text("Clear chat history?") },
+            text = {
+                Text("Permanently deletes every saved Copilot conversation. This cannot be undone.")
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearHistory = false }) {
+                    Text("Cancel")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.clearChatHistory()
+                    confirmClearHistory = false
+                }) {
+                    Text("Clear", color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ChatHistoryItem(onClear: () -> Unit) {
+    ListItem(
+        headlineContent = { Text("Clear chat history") },
+        supportingContent = {
+            Text("Permanently delete all saved conversations")
+        },
+        leadingContent = { Icon(Icons.Outlined.DeleteSweep, contentDescription = null) },
+        trailingContent = {
+            TextButton(onClick = onClear) {
+                Text("Clear", color = MaterialTheme.colorScheme.error)
+            }
+        },
+    )
 }
 
 @Composable
