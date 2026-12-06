@@ -87,6 +87,9 @@ class OverlayViewModel(
     val isVoiceSessionActive: StateFlow<Boolean> = _voiceSessionActive.asStateFlow()
     private var voiceSessionJob: kotlinx.coroutines.Job? = null
 
+    /** In-flight agent turn (send/confirm/choice) so the bubble can cancel it. */
+    private var turnJob: kotlinx.coroutines.Job? = null
+
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
@@ -128,7 +131,7 @@ class OverlayViewModel(
         _inFlightUserMessage.value = ChatMessage(text = trimmed, fromUser = true)
         _streamingAgentMessage.value = ChatMessage(text = "", fromUser = false)
 
-        viewModelScope.launch {
+        turnJob = viewModelScope.launch {
             try {
                 collectAgentEvents(agentRunner.sendMessage(trimmed))
             } finally {
@@ -144,7 +147,7 @@ class OverlayViewModel(
         if (_isSending.value) return
         _isSending.value = true
         voiceInputManager.setAssistantActive(true)
-        viewModelScope.launch {
+        turnJob = viewModelScope.launch {
             try {
                 collectAgentEvents(agentRunner.confirmAction(actionId))
             } finally {
@@ -160,7 +163,7 @@ class OverlayViewModel(
         if (_isSending.value) return
         _isSending.value = true
         voiceInputManager.setAssistantActive(true)
-        viewModelScope.launch {
+        turnJob = viewModelScope.launch {
             try {
                 collectAgentEvents(agentRunner.selectChoice(choiceId, optionId))
             } finally {
@@ -240,22 +243,58 @@ class OverlayViewModel(
             voiceSessionJob = null
             return
         }
+        // Assistant busy (agent turn in flight or reply still speaking):
+        // tapping the bubble stops it — cancels the turn, aborts the
+        // inference stream, and silences TTS.
+        if (_isSending.value || ttsManager.isBusy.value || voiceInputManager.isAssistantActive.value) {
+            Timber.i("Bubble tap: stopping active assistant turn")
+            turnJob?.cancel()
+            turnJob = null
+            ttsManager.stop()
+            voiceInputManager.stopListening()
+            voiceInputManager.setAssistantActive(false)
+            return
+        }
         _voiceSessionActive.value = true
         voiceInputManager.setSessionActive(true)
         if (ttsManager.isBusy.value) ttsManager.stop()
-        voiceInputManager.startListening()
         voiceSessionJob?.cancel()
         voiceSessionJob = viewModelScope.launch {
+            voiceInputManager.startListening()
             while (_voiceSessionActive.value) {
-                val event = voiceInputManager.captureEvents.first()
-                if (event is VoiceInputManager.CaptureEvent.Error && !event.isSilenceTimeout) {
-                    _voiceSessionActive.value = false
-                    voiceInputManager.setSessionActive(false)
-                    break
+                // Only accept the outcome of the capture window opened for
+                // this iteration — the shared event flow can still hold
+                // results from captures that ran outside the session (wake
+                // word, manual mic, system recognition) which must not
+                // kill or fake-trigger the loop.
+                val captureId = voiceInputManager.captureId
+                val event = voiceInputManager.captureEvents.first { it.captureId == captureId }
+                when (event) {
+                    // An explicit stop (assist UI hidden, system recognition
+                    // cancelled, user stop) ends the session rather than
+                    // reopening the mic behind the caller's back.
+                    is VoiceInputManager.CaptureEvent.Cancelled -> {
+                        _voiceSessionActive.value = false
+                        voiceInputManager.setSessionActive(false)
+                        break
+                    }
+                    is VoiceInputManager.CaptureEvent.Error -> {
+                        if (!event.isSilenceTimeout) {
+                            _voiceSessionActive.value = false
+                            voiceInputManager.setSessionActive(false)
+                            break
+                        }
+                    }
+                    is VoiceInputManager.CaptureEvent.Transcript -> Unit
                 }
-                // Recognition has released the microphone. Wait for the agent
-                // turn and device TTS to finish before opening a fresh VAD window.
-                while (_voiceSessionActive.value && (_isSending.value || ttsManager.isBusy.value)) {
+                // Wait for the agent turn and spoken reply to finish before
+                // opening a fresh VAD window. isAssistantActive flips as soon
+                // as a transcript lands — before sendMessage marks the turn
+                // busy — so the mic can't reopen in the gap and record the
+                // assistant's own TTS output.
+                while (_voiceSessionActive.value &&
+                    (_isSending.value || voiceInputManager.isAssistantActive.value || ttsManager.isBusy.value)
+                ) {
                     delay(100)
                 }
                 if (_voiceSessionActive.value) {

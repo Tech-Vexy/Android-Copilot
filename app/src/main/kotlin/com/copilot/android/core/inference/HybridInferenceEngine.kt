@@ -154,6 +154,7 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
                 emit(InferenceResult.Complete(accumulated, source, toolCalls))
             }
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             Timber.e(e, "Streaming inference failed")
             emit(InferenceResult.Failure("Streaming failed: ${e.message}", e))
         }
@@ -174,6 +175,7 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
                 null
             }
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             Timber.w(e, "Image description failed")
             null
         }
@@ -238,6 +240,7 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
             Timber.d("Inference complete source=%s chars=%d", source, text.length)
             InferenceResult.Complete(text, source)
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             Timber.e(e, "%s", errorPrefix)
             InferenceResult.Failure("$errorPrefix: ${e.message}", e)
         }

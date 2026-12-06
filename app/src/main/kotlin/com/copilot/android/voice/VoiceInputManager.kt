@@ -69,9 +69,15 @@ class VoiceInputManager @Inject constructor(
 
     /** Outcome of a single STT capture window for BiDi turn coordination. */
     sealed interface CaptureEvent {
-        data class Transcript(val text: String) : CaptureEvent
-        data class Error(val errorCode: Int, val isSilenceTimeout: Boolean) : CaptureEvent
-        data object Cancelled : CaptureEvent
+        /** Id of the capture window that produced this event (see [captureId]). */
+        val captureId: Long
+        data class Transcript(val text: String, override val captureId: Long) : CaptureEvent
+        data class Error(
+            val errorCode: Int,
+            val isSilenceTimeout: Boolean,
+            override val captureId: Long,
+        ) : CaptureEvent
+        data class Cancelled(override val captureId: Long) : CaptureEvent
     }
 
     private val _isListening = MutableStateFlow(false)
@@ -92,6 +98,18 @@ class VoiceInputManager @Inject constructor(
     private val _captureEvents = MutableSharedFlow<CaptureEvent>(extraBufferCapacity = 8)
     val captureEvents: SharedFlow<CaptureEvent> = _captureEvents.asSharedFlow()
 
+    private var captureSeq = 0L
+
+    /**
+     * Id of the most recently requested capture window. Terminal
+     * [CaptureEvent]s carry it so consumers can ignore results left over
+     * from captures that ran outside their session (wake word, manual mic,
+     * system recognition) — the shared flow has no replay isolation.
+     */
+    @Volatile
+    var captureId: Long = 0L
+        private set
+
     /**
      * Emits in-progress partial recognition results.
      * The overlay UI can display these while the user is still speaking,
@@ -110,6 +128,7 @@ class VoiceInputManager @Inject constructor(
 
     fun startListening() {
         if (startRequested || engineActive()) return
+        captureId = ++captureSeq
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED
         ) {
@@ -118,6 +137,7 @@ class VoiceInputManager @Inject constructor(
                 CaptureEvent.Error(
                     errorCode = SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS,
                     isSilenceTimeout = false,
+                    captureId = captureId,
                 )
             )
             return
@@ -133,6 +153,7 @@ class VoiceInputManager @Inject constructor(
                 CaptureEvent.Error(
                     errorCode = SpeechRecognizer.ERROR_CLIENT,
                     isSilenceTimeout = false,
+                    captureId = captureId,
                 )
             )
         }
@@ -162,7 +183,9 @@ class VoiceInputManager @Inject constructor(
                 SpeechRecognizer.ERROR_CLIENT
             }
             finishCapture()
-            _captureEvents.tryEmit(CaptureEvent.Error(errorCode = code, isSilenceTimeout = false))
+            _captureEvents.tryEmit(
+                CaptureEvent.Error(errorCode = code, isSilenceTimeout = false, captureId = captureId)
+            )
             return
         }
         recognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
@@ -192,7 +215,9 @@ class VoiceInputManager @Inject constructor(
                     finishCapture()
                     val isSilence = error == SpeechRecognizer.ERROR_NO_MATCH ||
                         error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-                    _captureEvents.tryEmit(CaptureEvent.Error(errorCode = error, isSilenceTimeout = isSilence))
+                    _captureEvents.tryEmit(
+                        CaptureEvent.Error(errorCode = error, isSilenceTimeout = isSilence, captureId = captureId)
+                    )
                 }
                 override fun onResults(results: Bundle?) {
                     _isSpeechDetected.value = false
@@ -203,12 +228,13 @@ class VoiceInputManager @Inject constructor(
                     if (best != null) {
                         Timber.d("STT result: %s", "[TRANSCRIPT]")
                         _transcript.tryEmit(best)
-                        _captureEvents.tryEmit(CaptureEvent.Transcript(best))
+                        _captureEvents.tryEmit(CaptureEvent.Transcript(best, captureId))
                     } else {
                         _captureEvents.tryEmit(
                             CaptureEvent.Error(
                                 errorCode = SpeechRecognizer.ERROR_NO_MATCH,
                                 isSilenceTimeout = true,
+                                captureId = captureId,
                             )
                         )
                     }
@@ -250,7 +276,11 @@ class VoiceInputManager @Inject constructor(
             Timber.w(e, "Speech recognition failed to start")
             finishCapture()
             _captureEvents.tryEmit(
-                CaptureEvent.Error(errorCode = SpeechRecognizer.ERROR_CLIENT, isSilenceTimeout = false)
+                CaptureEvent.Error(
+                    errorCode = SpeechRecognizer.ERROR_CLIENT,
+                    isSilenceTimeout = false,
+                    captureId = captureId,
+                )
             )
         }
     }
@@ -270,12 +300,13 @@ class VoiceInputManager @Inject constructor(
                 finishCapture()
                 if (partial != null) {
                     _transcript.tryEmit(partial)
-                    _captureEvents.tryEmit(CaptureEvent.Transcript(partial))
+                    _captureEvents.tryEmit(CaptureEvent.Transcript(partial, captureId))
                 } else {
                     _captureEvents.tryEmit(
                         CaptureEvent.Error(
                             errorCode = SpeechRecognizer.ERROR_SPEECH_TIMEOUT,
                             isSilenceTimeout = true,
+                            captureId = captureId,
                         )
                     )
                 }
@@ -287,7 +318,7 @@ class VoiceInputManager @Inject constructor(
         if (startRequested || engineActive()) {
             stopListeningFromService()
             CopilotVoiceService.stop(context)
-            _captureEvents.tryEmit(CaptureEvent.Cancelled)
+            _captureEvents.tryEmit(CaptureEvent.Cancelled(captureId))
         }
     }
 
@@ -299,8 +330,12 @@ class VoiceInputManager @Inject constructor(
     fun submitRecognizedText(text: String) {
         if (text.isNotBlank()) {
             Timber.d("Submitting recognized text as transcript")
+            // Mirror onResults: mark the assistant busy before the transcript
+            // reaches sendMessage so the wake-word detector can't restart the
+            // recognizer in the gap.
+            _isAssistantActive.value = true
             _transcript.tryEmit(text)
-            _captureEvents.tryEmit(CaptureEvent.Transcript(text))
+            _captureEvents.tryEmit(CaptureEvent.Transcript(text, captureId))
         }
     }
 
@@ -338,7 +373,13 @@ class VoiceInputManager @Inject constructor(
         recognizer?.destroy()
         recognizer = null
         startRequested = false
-        CopilotVoiceService.stop(context)
+        // Keep the voice foreground service warm for the duration of a voice
+        // session so each new VAD window doesn't pay a full FGS restart (and
+        // can't be denied by background-start restrictions mid-session).
+        // One-shot captures still release it.
+        if (!_isSessionActive.value) {
+            CopilotVoiceService.stop(context)
+        }
     }
 
     private companion object {
