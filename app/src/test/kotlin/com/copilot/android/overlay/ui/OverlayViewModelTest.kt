@@ -40,6 +40,7 @@ class OverlayViewModelTest {
     private lateinit var transcriptFlow: MutableSharedFlow<String>
     private lateinit var captureEventsFlow: MutableSharedFlow<VoiceInputManager.CaptureEvent>
     private lateinit var listeningFlow: MutableStateFlow<Boolean>
+    private lateinit var assistantActiveFlow: MutableStateFlow<Boolean>
     private lateinit var wakeWordListeningFlow: MutableStateFlow<Boolean>
     private lateinit var speakingFlow: MutableStateFlow<Boolean>
     private lateinit var busyFlow: MutableStateFlow<Boolean>
@@ -59,6 +60,7 @@ class OverlayViewModelTest {
         transcriptFlow = MutableSharedFlow(extraBufferCapacity = 4)
         captureEventsFlow = MutableSharedFlow(extraBufferCapacity = 4)
         listeningFlow = MutableStateFlow(false)
+        assistantActiveFlow = MutableStateFlow(false)
         wakeWordListeningFlow = MutableStateFlow(false)
         speakingFlow = MutableStateFlow(false)
         busyFlow = MutableStateFlow(false)
@@ -72,6 +74,7 @@ class OverlayViewModelTest {
             every { transcript } returns transcriptFlow
             every { captureEvents } returns captureEventsFlow
             every { isListening } returns listeningFlow
+            every { isAssistantActive } returns assistantActiveFlow
         }
         wakeWordDetector = mockk {
             every { isListening } returns wakeWordListeningFlow
