@@ -53,6 +53,7 @@ fun SettingsScreen(
     val idleTimeoutSec by viewModel.overlayIdleTimeoutSec.collectAsState(initial = 30)
     val theme by viewModel.theme.collectAsState(initial = "system")
     val protectedPackages by viewModel.protectedPackages.collectAsState(initial = emptySet())
+    val pausedPackages by viewModel.pausedPackages.collectAsState(initial = emptySet())
     val shizukuState by viewModel.shizukuState.collectAsState()
 
     var isAccessibilityGranted by remember { mutableStateOf(CopilotAccessibilityService.isConnected) }
@@ -393,6 +394,13 @@ fun SettingsScreen(
             item {
                 ChatHistoryItem(onClear = { confirmClearHistory = true })
             }
+            item {
+                PausedAppsSection(
+                    packages = pausedPackages,
+                    onAdd = viewModel::addPausedPackage,
+                    onRemove = viewModel::removePausedPackage,
+                )
+            }
 
             // ---- About ----
             item { SettingsSectionHeader("About") }
@@ -526,6 +534,92 @@ private fun PrivacyShieldSection(
         AlertDialog(
             onDismissRequest = { showAddDialog = false },
             title = { Text("Protect package") },
+            text = {
+                OutlinedTextField(
+                    value = packageInput,
+                    onValueChange = { packageInput = it },
+                    label = { Text("Package name") },
+                    supportingText = { Text("Example: com.example.bank") },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (packageInput.isNotBlank()) {
+                            onAdd(packageInput)
+                            showAddDialog = false
+                        }
+                    },
+                    enabled = packageInput.isNotBlank(),
+                ) {
+                    Text("Add")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun PausedAppsSection(
+    packages: Set<String>,
+    onAdd: (String) -> Unit,
+    onRemove: (String) -> Unit,
+) {
+    var showAddDialog by remember { mutableStateOf(false) }
+    var packageInput by remember { mutableStateOf("") }
+
+    Column {
+        ListItem(
+            headlineContent = { Text("Pause Copilot in apps") },
+            supportingContent = {
+                Text("Copilot ignores voice and text input while these apps are open")
+            },
+            leadingContent = { Icon(Icons.Outlined.PauseCircleOutline, contentDescription = null) },
+        )
+
+        if (packages.isEmpty()) {
+            Text(
+                text = "No apps paused.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        } else {
+            packages.sorted().forEach { packageName ->
+                ListItem(
+                    headlineContent = { Text(packageName) },
+                    supportingContent = { Text("Copilot stays silent while this app is open") },
+                    leadingContent = { Icon(Icons.Outlined.PauseCircleOutline, contentDescription = null) },
+                    trailingContent = {
+                        IconButton(onClick = { onRemove(packageName) }) {
+                            Icon(Icons.Outlined.Delete, contentDescription = "Remove pause")
+                        }
+                    },
+                )
+            }
+        }
+
+        TextButton(
+            onClick = {
+                packageInput = ""
+                showAddDialog = true
+            },
+            modifier = Modifier.padding(start = 8.dp),
+        ) {
+            Text("Pause an app")
+        }
+    }
+
+    if (showAddDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddDialog = false },
+            title = { Text("Pause Copilot in app") },
             text = {
                 OutlinedTextField(
                     value = packageInput,

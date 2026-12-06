@@ -32,6 +32,7 @@ class SettingsViewModel @Inject constructor(
     val overlayIdleTimeoutSec: Flow<Int> = preferences.overlayIdleTimeoutSec
     val theme: Flow<String> = preferences.theme
     val protectedPackages: Flow<Set<String>> = preferences.protectedPackages
+    val pausedPackages: Flow<Set<String>> = preferences.pausedPackages
 
     /** Shizuku privileged-bridge state for the Settings status row. */
     val shizukuState: StateFlow<ShizukuManager.State> = shizukuManager.state
@@ -66,6 +67,12 @@ class SettingsViewModel @Inject constructor(
     }
     fun removeProtectedPackage(packageName: String) = viewModelScope.launch {
         preferences.removeProtectedPackage(packageName)
+    }
+    fun addPausedPackage(packageName: String) = viewModelScope.launch {
+        preferences.addPausedPackage(packageName)
+    }
+    fun removePausedPackage(packageName: String) = viewModelScope.launch {
+        preferences.removePausedPackage(packageName)
     }
     fun requestShizukuPermission() = shizukuManager.requestPermission()
 

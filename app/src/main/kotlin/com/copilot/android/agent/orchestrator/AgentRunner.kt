@@ -141,6 +141,17 @@ class AgentRunner @Inject constructor(
     fun sendMessage(userText: String): Flow<AgentEvent> = flow {
         val sid = currentSessionId()
 
+        // Per-app pause: the user can silence Copilot entirely while a
+        // chosen app is foreground (e.g. banking, messaging).
+        val foregroundPkg = contextProvider.snapshot.value.foregroundApp?.packageName
+        if (foregroundPkg != null &&
+            foregroundPkg.lowercase() in preferences.pausedPackages.first()
+        ) {
+            Timber.i("Message ignored — Copilot paused in %s", foregroundPkg)
+            emit(AgentEvent.Token("Copilot is paused in this app."))
+            return@flow
+        }
+
         // Expire pending confirmations/choices older than the TTL.
         val now = System.currentTimeMillis()
         val expired = pendingActionsMap.values.filter {

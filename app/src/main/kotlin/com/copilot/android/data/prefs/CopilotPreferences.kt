@@ -39,6 +39,7 @@ class CopilotPreferences @Inject constructor(
         val THEME = stringPreferencesKey("theme") // "system", "light", "dark"
         val CURRENT_SESSION_ID = stringPreferencesKey("current_session_id")
         val PROTECTED_PACKAGES = stringSetPreferencesKey("protected_packages")
+        val PAUSED_PACKAGES = stringSetPreferencesKey("paused_packages")
     }
 
     // -----------------------------------------------------------------------
@@ -56,6 +57,9 @@ class CopilotPreferences @Inject constructor(
     val currentSessionId: Flow<String?> = store.data.map { it[Keys.CURRENT_SESSION_ID] }
     val protectedPackages: Flow<Set<String>> = store.data.map {
         it[Keys.PROTECTED_PACKAGES] ?: emptySet()
+    }
+    val pausedPackages: Flow<Set<String>> = store.data.map {
+        it[Keys.PAUSED_PACKAGES] ?: emptySet()
     }
 
     // -----------------------------------------------------------------------
@@ -92,5 +96,27 @@ class CopilotPreferences @Inject constructor(
         val normalized = packageName.trim().lowercase()
         val current = prefs[Keys.PROTECTED_PACKAGES] ?: emptySet()
         prefs[Keys.PROTECTED_PACKAGES] = current - normalized
+    }
+
+    suspend fun setPausedPackages(packages: Set<String>) = store.edit {
+        it[Keys.PAUSED_PACKAGES] = packages
+            .map(String::trim)
+            .filter(String::isNotEmpty)
+            .map { it.lowercase() }
+            .toSet()
+    }
+
+    suspend fun addPausedPackage(packageName: String) = store.edit { prefs ->
+        val normalized = packageName.trim().lowercase()
+        if (normalized.isNotEmpty()) {
+            val current = prefs[Keys.PAUSED_PACKAGES] ?: emptySet()
+            prefs[Keys.PAUSED_PACKAGES] = current + normalized
+        }
+    }
+
+    suspend fun removePausedPackage(packageName: String) = store.edit { prefs ->
+        val normalized = packageName.trim().lowercase()
+        val current = prefs[Keys.PAUSED_PACKAGES] ?: emptySet()
+        prefs[Keys.PAUSED_PACKAGES] = current - normalized
     }
 }
