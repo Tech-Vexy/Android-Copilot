@@ -328,6 +328,9 @@ class SystemSettingsTools @Inject constructor(
         if (privacyShieldActive(service)) {
             return ActionResult.Failure("Privacy Shield is active — text input is blocked")
         }
+        if (service.isPasswordFieldFocused()) {
+            return ActionResult.Failure("Refusing to type into a password field")
+        }
         val typed = retryAccessibilityAction {
             AdvancedProtectionPolicy.automationUnavailableMessage(context) == null && service.typeText(text)
         }

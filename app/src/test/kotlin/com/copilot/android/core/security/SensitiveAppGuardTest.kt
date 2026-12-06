@@ -99,4 +99,37 @@ class SensitiveAppGuardTest {
         assertEquals("Meet at noon", scrubbed?.text)
         assertFalse(scrubbed?.otpRedacted == true)
     }
+
+    @Test
+    fun `redactForDisplay removes OTP digits on keyword lines`() {
+        assertEquals(
+            "Your verification code is [REDACTED].",
+            SensitiveAppGuard.redactForDisplay("Your verification code is 483920."),
+        )
+    }
+
+    @Test
+    fun `redactForDisplay removes card-number-shaped runs anywhere`() {
+        assertEquals(
+            "Card [REDACTED] declined",
+            SensitiveAppGuard.redactForDisplay("Card 4111111111111111 declined"),
+        )
+    }
+
+    @Test
+    fun `redactForDisplay leaves ordinary numbers alone`() {
+        val line = "Order 4521 ships Tuesday, total 89.99"
+        assertEquals(line, SensitiveAppGuard.redactForDisplay(line))
+    }
+
+    @Test
+    fun `redactScreenLines applies redaction per line`() {
+        val lines = SensitiveAppGuard.redactScreenLines(
+            listOf("Hello", "Your OTP is 112233", "Call 0712 345 678"),
+        )
+        assertEquals("Hello", lines[0])
+        assertTrue(lines[1].contains("[REDACTED]"))
+        assertFalse(lines[1].contains("112233"))
+        assertEquals("Call 0712 345 678", lines[2])
+    }
 }

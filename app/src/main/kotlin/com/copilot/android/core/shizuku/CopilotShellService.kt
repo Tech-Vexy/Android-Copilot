@@ -25,6 +25,10 @@ class CopilotShellService : Service() {
         if (command.isBlank() || command.length > MAX_COMMAND_CHARS) {
             return "error: command rejected"
         }
+        if (!ShellCommandPolicy.isAllowed(command)) {
+            Timber.w("CopilotShellService rejected non-allowlisted command: %s", command)
+            return "error: command rejected by allowlist"
+        }
         return try {
             val process = ProcessBuilder("sh", "-c", command)
                 .redirectErrorStream(true)

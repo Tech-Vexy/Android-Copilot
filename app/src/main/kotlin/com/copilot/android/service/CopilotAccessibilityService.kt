@@ -133,7 +133,7 @@ class CopilotAccessibilityService : AccessibilityService() {
         contextProvider.updateScreenText(
             DeviceContextSnapshot.ScreenText(
                 nodeCount = texts.size,
-                visibleText = texts,
+                visibleText = SensitiveAppGuard.redactScreenLines(texts),
                 maxDepth = 8,
             )
         )
@@ -148,6 +148,9 @@ class CopilotAccessibilityService : AccessibilityService() {
     ) {
         node ?: return
         if (depth > maxDepth || result.size >= 80) return
+        // Password fields are excluded entirely — their content must never
+        // reach the prompt pipeline.
+        if (node.isPassword) return
         val text = node.text?.toString()
         val desc = node.contentDescription?.toString()
         listOfNotNull(text, desc).forEach { t ->
@@ -257,19 +260,45 @@ class CopilotAccessibilityService : AccessibilityService() {
 
     fun typeText(text: String): Boolean {
         if (isShieldedNow() || isAdvancedProtectionRestricted()) return false
+        if (isPasswordFieldFocused()) {
+            Timber.w("typeText blocked — focused field is a password input")
+            return false
+        }
         val root = rootInActiveWindow ?: return false
         return try {
             val focusedNode = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
-            val args = android.os.Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
-            }
             try {
+                if (focusedNode.isPassword) {
+                    Timber.w("typeText blocked — focused field is a password input")
+                    return false
+                }
+                val args = android.os.Bundle().apply {
+                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+                }
                 focusedNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
             } finally {
                 focusedNode.recycle()
             }
         } catch (e: Exception) {
             Timber.e(e, "typeText failed")
+            false
+        } finally {
+            root.recycle()
+        }
+    }
+
+    /** True when the currently focused input field is a password field. */
+    fun isPasswordFieldFocused(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        return try {
+            val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            try {
+                focused?.isPassword == true
+            } finally {
+                focused?.recycle()
+            }
+        } catch (e: Exception) {
+            Timber.w(e, "isPasswordFieldFocused failed")
             false
         } finally {
             root.recycle()
@@ -314,9 +343,13 @@ class CopilotAccessibilityService : AccessibilityService() {
         depth: Int,
     ) {
         if (out.size >= maxNodes || depth > MAX_NODE_SEARCH_DEPTH) return
+        // Password subtrees are excluded — credentials must not reach the agent.
+        if (node.isPassword) return
 
         val text = node.text?.toString()?.take(NODE_TEXT_LIMIT)
+            ?.let(SensitiveAppGuard::redactForDisplay)
         val desc = node.contentDescription?.toString()?.take(NODE_TEXT_LIMIT)
+            ?.let(SensitiveAppGuard::redactForDisplay)
         val isInteresting = !text.isNullOrBlank() ||
             !desc.isNullOrBlank() ||
             node.isClickable ||
