@@ -4,6 +4,7 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
+import com.copilot.android.agent.device.UndoJournal
 import com.copilot.android.agent.workflow.WorkflowScheduler
 import com.copilot.android.core.security.SensitiveAppGuard
 import com.copilot.android.core.shizuku.ShizukuManager
@@ -41,6 +42,7 @@ class CopilotApplication : Application() {
         shizukuManager.initialise()
         syncProtectedPackages()
         rescheduleWorkflows()
+        UndoJournal.attach(applicationContext)
     }
 
     /** Re-arms daily workflow schedules so they survive process restarts. */

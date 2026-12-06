@@ -40,6 +40,38 @@ class DeviceActionExecutor @Inject constructor(
         mediaNotificationTools: MediaNotificationTools,
     ) : this(systemSettingsTools, contactsTools, mediaNotificationTools, null)
 
+    init {
+        // UndoJournal stores replayable (tool, args) specs — including ones
+        // rehydrated after process death — so it needs a live dispatcher back
+        // into the concrete tool implementations.
+        UndoJournal.restoreHandler = { tool, args -> restoreUndoSpec(tool, args) }
+    }
+
+    private suspend fun restoreUndoSpec(tool: String, args: Map<String, String>): ActionResult =
+        when (tool) {
+            "setBrightness" -> systemSettingsTools.setBrightness(
+                args["level"]?.toIntOrNull() ?: 50,
+                recordUndo = false,
+            )
+            "setRingerMode" -> {
+                val mode = args["mode"]?.let { raw ->
+                    enumValues<RingerModeArg>().firstOrNull { it.name.equals(raw, true) }
+                } ?: return ActionResult.Failure("Unknown ringer mode '${args["mode"]}'")
+                systemSettingsTools.setRingerMode(mode, recordUndo = false)
+            }
+            "setVolume" -> {
+                val stream = args["stream"]?.let { raw ->
+                    enumValues<AudioStreamArg>().firstOrNull { it.name.equals(raw, true) }
+                } ?: AudioStreamArg.MUSIC
+                systemSettingsTools.setVolume(
+                    args["level"]?.toIntOrNull() ?: 50,
+                    stream,
+                    recordUndo = false,
+                )
+            }
+            else -> ActionResult.Failure("No restore path for '$tool'")
+        }
+
     /**
      * Executes [toolName] with stringly-typed [args].
      * Returns [ActionResult.Failure] for unknown tools or missing required args.
