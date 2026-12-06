@@ -271,6 +271,7 @@ class WakeWordDetector @Inject constructor(
     }
 
     internal companion object {
+        private val WHITESPACE_REGEX = Regex("""\s+""")
         val DEFAULT_PHRASES: Set<String> = setOf("hey copilot", "okay copilot", "hi copilot")
         val WAKE_WORD_REGEX: Regex = buildWakeWordRegex(DEFAULT_PHRASES)
 
@@ -294,7 +295,6 @@ class WakeWordDetector @Inject constructor(
             return Regex("""(?i)\b(?:$alternatives)\b""")
         }
 
-        private val WHITESPACE_REGEX = Regex("""\s+""")
         const val RESTART_DELAY_MS = 400L
         const val MAX_RESTART_DELAY_MS = 4000L
         const val SILENCE_TIMEOUT_MS = 4000L
