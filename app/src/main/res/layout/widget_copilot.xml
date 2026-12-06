@@ -63,6 +63,19 @@
             android:textSize="13sp" />
 
         <TextView
+            android:id="@+id/widget_btn_lock"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:layout_marginStart="4dp"
+            android:layout_marginEnd="4dp"
+            android:gravity="center"
+            android:background="@drawable/widget_button_bg"
+            android:text="Lock"
+            android:textColor="#FFFFFFFF"
+            android:textSize="13sp" />
+
+        <TextView
             android:id="@+id/widget_btn_ask"
             android:layout_width="0dp"
             android:layout_height="40dp"

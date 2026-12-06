@@ -674,7 +674,10 @@ class AgentRunner @Inject constructor(
                     "No saved workflows"
                 } else {
                     "Saved workflows: " + workflows.take(8).joinToString("; ") {
-                        "${it.name} (trigger: ${it.triggerPhrase})"
+                        buildString {
+                            append("${it.name} (trigger: ${it.triggerPhrase})")
+                            it.scheduleTime?.let { t -> append(", daily at $t") }
+                        }
                     }
                 }
                 return ActionOutcome(AgentEvent.ToolCall(action.toolName, action.args), note)
@@ -728,7 +731,8 @@ class AgentRunner @Inject constructor(
     }
 
     private fun workflowRisk(toolName: String): RiskTier = when (toolName) {
-        "saveWorkflow", "runWorkflow", "deleteWorkflow", "stopWorkflowRecording" -> RiskTier.CONFIRM
+        "saveWorkflow", "runWorkflow", "deleteWorkflow", "stopWorkflowRecording",
+        "setWorkflowSchedule" -> RiskTier.CONFIRM
         else -> RiskTier.SAFE
     }
 
@@ -908,6 +912,7 @@ class AgentRunner @Inject constructor(
         "runWorkflow" -> runWorkflowConfirmed(action.args["name"])
         "saveWorkflow" -> saveWorkflowConfirmed(action.args)
         "deleteWorkflow" -> deleteWorkflowConfirmed(action.args["name"])
+        "setWorkflowSchedule" -> setWorkflowScheduleConfirmed(action.args)
         "stopWorkflowRecording" -> stopWorkflowRecordingConfirmed(action.args["triggerPhrase"])
         else -> when (val result = executeTool(action.toolName, action.args)) {
             is ActionResult.Success -> {
@@ -979,6 +984,25 @@ class AgentRunner @Inject constructor(
                 false,
                 "Workflow blocked by security guard:\n${result.violations.joinToString("\n")}",
             )
+        }
+    }
+
+    private suspend fun setWorkflowScheduleConfirmed(args: Map<String, String>): ConfirmedResult {
+        val name = args["name"]?.takeIf { it.isNotBlank() }
+            ?: return ConfirmedResult(false, "Missing workflow name")
+        val entity = workflowAgent.findWorkflowByName(name)
+            ?: return ConfirmedResult(false, "Workflow '$name' not found")
+        val raw = args["time"]?.trim().orEmpty()
+        val cleared = raw.equals("none", true) || raw.equals("clear", true) || raw.isBlank()
+        val time = if (cleared) null else raw
+        return if (workflowAgent.setSchedule(entity, time)) {
+            ConfirmedResult(
+                true,
+                if (time == null) "Schedule cleared for '${entity.name}'"
+                else "'${entity.name}' will run daily at $time",
+            )
+        } else {
+            ConfirmedResult(false, "Invalid time '$raw' — use HH:mm (24h) or 'none'")
         }
     }
 
@@ -1176,6 +1200,7 @@ class AgentRunner @Inject constructor(
             "saveWorkflow",
             "runWorkflow",
             "deleteWorkflow",
+            "setWorkflowSchedule",
             "startWorkflowRecording",
             "stopWorkflowRecording",
         )

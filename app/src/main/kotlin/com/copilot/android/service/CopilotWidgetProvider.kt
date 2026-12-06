@@ -46,6 +46,10 @@ class CopilotWidgetProvider : AppWidgetProvider() {
             R.id.widget_btn_vol_up,
             broadcastIntent(context, CopilotWidgetReceiver.ACTION_VOLUME_UP),
         )
+        views.setOnClickPendingIntent(
+            R.id.widget_btn_lock,
+            broadcastIntent(context, CopilotWidgetReceiver.ACTION_LOCK_SCREEN),
+        )
         return views
     }
 

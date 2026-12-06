@@ -187,6 +187,10 @@ object AgentToolDeclarations {
             "name" to Schema.string("Workflow name"), required = setOf("name")),
         fn("deleteWorkflow", "Delete a saved workflow by name.",
             "name" to Schema.string("Workflow name"), required = setOf("name")),
+        fn("setWorkflowSchedule", "Set or clear a daily run time for a saved workflow.",
+            "name" to Schema.string("Workflow name"),
+            "time" to Schema.string("Daily run time HH:mm (24h), or 'none' to clear the schedule"),
+            required = setOf("name", "time")),
         fn("startWorkflowRecording", "Start recording device actions into a new workflow.",
             "name" to Schema.string("Name for the workflow being recorded"), required = setOf("name")),
         fn("stopWorkflowRecording", "Stop recording and save the workflow.",
@@ -216,6 +220,7 @@ object AgentToolDeclarations {
         "saveWorkflow",
         "runWorkflow",
         "deleteWorkflow",
+        "setWorkflowSchedule",
         "startWorkflowRecording",
         "stopWorkflowRecording",
     )
