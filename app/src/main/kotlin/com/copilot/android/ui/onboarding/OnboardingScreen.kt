@@ -47,7 +47,7 @@ import com.copilot.android.ui.theme.glassBackground
  *   1 — Accessibility Service
  *   2 — Notification Listener
  *   3 — Overlay (SYSTEM_ALERT_WINDOW)
- *   4 — Runtime permissions (Mic, Contacts, Phone, SMS)
+ *   4 — Microphone (voice commands)
  */
 @Composable
 fun OnboardingScreen(
@@ -121,13 +121,8 @@ fun OnboardingScreen(
                                 )
                                 context.startActivity(intent)
                             }
-                            4 -> { // Runtime permissions
-                                permissionsLauncher.launch(arrayOf(
-                                    Manifest.permission.RECORD_AUDIO,
-                                    Manifest.permission.READ_CONTACTS,
-                                    Manifest.permission.CALL_PHONE,
-                                    Manifest.permission.SEND_SMS,
-                                ))
+                            4 -> { // Microphone
+                                permissionsLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
                             }
                             else -> viewModel.advance()
                         }
@@ -329,11 +324,12 @@ private fun onboardingSteps(): List<OnboardingStep> = listOf(
         isSkippable = false,
     ),
     OnboardingStep(
-        title = "Microphone & Permissions",
-        description = "Required to hear your voice commands, search contacts, and make calls. " +
-            "Device admin and wake-word options are available later in Settings.",
+        title = "Microphone Access",
+        description = "Allow microphone access to speak voice commands. Contacts, calling, and SMS " +
+            "permissions are optional; grant them later in Android app settings if you use those features. " +
+            "Device admin and wake-word options are available in Copilot Settings.",
         icon = Icons.Outlined.Mic,
-        primaryLabel = "Grant Permissions & Finish",
+        primaryLabel = "Allow Microphone & Finish",
         isSkippable = false,
     ),
 )

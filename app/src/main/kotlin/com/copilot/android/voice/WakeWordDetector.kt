@@ -109,9 +109,10 @@ class WakeWordDetector @Inject constructor(
                 preferences.isWakeWordEnabled,
                 voiceInputManager.isListening,
                 voiceInputManager.isAssistantActive,
+                voiceInputManager.isSessionActive,
                 ttsManager.isBusy,
-            ) { enabled, listening, assistantActive, ttsBusy ->
-                enabled && !listening && !assistantActive && !ttsBusy
+            ) { enabled, listening, assistantActive, sessionActive, ttsBusy ->
+                enabled && !listening && !assistantActive && !sessionActive && !ttsBusy
             }
                 .distinctUntilChanged()
                 .collect { shouldListen ->
@@ -292,7 +293,7 @@ class WakeWordDetector @Inject constructor(
                     .filter { it.isNotEmpty() }
                     .joinToString("""\s+""") { Regex.escape(it) }
             }
-            return Regex("""(?i)\b(?:$alternatives)\b""")
+            return Regex("""(?i)(?:(?<!\w)(?:$alternatives)(?!\w))""")
         }
 
         const val RESTART_DELAY_MS = 400L
