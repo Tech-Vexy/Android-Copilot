@@ -48,6 +48,7 @@ fun SettingsScreen(
     val ttsEnabled by viewModel.ttsEnabled.collectAsState(initial = true)
     val ttsAuto by viewModel.ttsAuto.collectAsState(initial = true)
     val ttsVoiceId by viewModel.ttsVoiceId.collectAsState(initial = "")
+    val speechLanguage by viewModel.speechLanguage.collectAsState(initial = "")
     val phononVoices by viewModel.phononVoices.collectAsState()
     val overlayLocked by viewModel.overlayLocked.collectAsState(initial = false)
     val idleTimeoutSec by viewModel.overlayIdleTimeoutSec.collectAsState(initial = 30)
@@ -264,6 +265,40 @@ fun SettingsScreen(
                                 },
                                 onClick = {
                                     viewModel.setTtsVoiceId(voice.voiceId)
+                                    expanded = false
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            item {
+                var expanded by remember { mutableStateOf(false) }
+                Box {
+                    ListItem(
+                        headlineContent = { Text("Speech Language") },
+                        supportingContent = {
+                            Text(
+                                SPEECH_LANGUAGES.firstOrNull { it.first == speechLanguage }?.second
+                                    ?: "System default",
+                            )
+                        },
+                        leadingContent = { Icon(Icons.Outlined.Language, null) },
+                        modifier = Modifier.clickable { expanded = true },
+                    )
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        DropdownMenuItem(
+                            text = { Text("System default") },
+                            onClick = {
+                                viewModel.setSpeechLanguage("")
+                                expanded = false
+                            },
+                        )
+                        SPEECH_LANGUAGES.forEach { (tag, label) ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                onClick = {
+                                    viewModel.setSpeechLanguage(tag)
                                     expanded = false
                                 },
                             )
@@ -801,6 +836,29 @@ private fun isIgnoringBatteryOptimizations(context: android.content.Context): Bo
     val power = context.getSystemService(PowerManager::class.java) ?: return true
     return power.isIgnoringBatteryOptimizations(context.packageName)
 }
+
+private val SPEECH_LANGUAGES = listOf(
+    "en-US" to "English (US)",
+    "en-GB" to "English (UK)",
+    "es-ES" to "Spanish",
+    "fr-FR" to "French",
+    "de-DE" to "German",
+    "it-IT" to "Italian",
+    "pt-BR" to "Portuguese (Brazil)",
+    "nl-NL" to "Dutch",
+    "pl-PL" to "Polish",
+    "ru-RU" to "Russian",
+    "uk-UA" to "Ukrainian",
+    "tr-TR" to "Turkish",
+    "ar-SA" to "Arabic",
+    "hi-IN" to "Hindi",
+    "ja-JP" to "Japanese",
+    "ko-KR" to "Korean",
+    "zh-CN" to "Chinese (Simplified)",
+    "id-ID" to "Indonesian",
+    "vi-VN" to "Vietnamese",
+    "th-TH" to "Thai",
+)
 
 private fun isCopilotAssistant(context: android.content.Context): Boolean {
     // The active assistant's VoiceInteractionService component is published in

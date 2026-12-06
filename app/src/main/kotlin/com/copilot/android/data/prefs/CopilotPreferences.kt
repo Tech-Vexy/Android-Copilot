@@ -40,6 +40,7 @@ class CopilotPreferences @Inject constructor(
         val CURRENT_SESSION_ID = stringPreferencesKey("current_session_id")
         val PROTECTED_PACKAGES = stringSetPreferencesKey("protected_packages")
         val PAUSED_PACKAGES = stringSetPreferencesKey("paused_packages")
+        val SPEECH_LANGUAGE = stringPreferencesKey("speech_language") // BCP-47; "" = system default
     }
 
     // -----------------------------------------------------------------------
@@ -61,6 +62,7 @@ class CopilotPreferences @Inject constructor(
     val pausedPackages: Flow<Set<String>> = store.data.map {
         it[Keys.PAUSED_PACKAGES] ?: emptySet()
     }
+    val speechLanguage: Flow<String> = store.data.map { it[Keys.SPEECH_LANGUAGE] ?: "" }
 
     // -----------------------------------------------------------------------
     // Setters
@@ -118,5 +120,9 @@ class CopilotPreferences @Inject constructor(
         val normalized = packageName.trim().lowercase()
         val current = prefs[Keys.PAUSED_PACKAGES] ?: emptySet()
         prefs[Keys.PAUSED_PACKAGES] = current - normalized
+    }
+
+    suspend fun setSpeechLanguage(tag: String) = store.edit {
+        it[Keys.SPEECH_LANGUAGE] = tag.trim()
     }
 }

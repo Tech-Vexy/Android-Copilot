@@ -10,7 +10,9 @@ import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.verify
+import com.copilot.android.data.prefs.CopilotPreferences
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -26,6 +28,7 @@ import org.junit.Test
 class VoiceInputManagerTest {
 
     private lateinit var context: Context
+    private lateinit var preferences: CopilotPreferences
     private lateinit var manager: VoiceInputManager
     private lateinit var fakeListener: android.speech.RecognitionListener
     private lateinit var recognizer: SpeechRecognizer
@@ -48,7 +51,10 @@ class VoiceInputManagerTest {
         }
         every { SpeechRecognizer.createSpeechRecognizer(any()) } returns recognizer
 
-        manager = VoiceInputManager(context)
+        preferences = mockk {
+            every { speechLanguage } returns flowOf("")
+        }
+        manager = VoiceInputManager(context, preferences)
     }
 
     @After

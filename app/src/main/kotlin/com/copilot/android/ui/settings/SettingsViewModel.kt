@@ -33,6 +33,7 @@ class SettingsViewModel @Inject constructor(
     val theme: Flow<String> = preferences.theme
     val protectedPackages: Flow<Set<String>> = preferences.protectedPackages
     val pausedPackages: Flow<Set<String>> = preferences.pausedPackages
+    val speechLanguage: Flow<String> = preferences.speechLanguage
 
     /** Shizuku privileged-bridge state for the Settings status row. */
     val shizukuState: StateFlow<ShizukuManager.State> = shizukuManager.state
@@ -59,6 +60,7 @@ class SettingsViewModel @Inject constructor(
     fun setTtsEnabled(v: Boolean) = viewModelScope.launch { preferences.setTtsEnabled(v) }
     fun setTtsAuto(v: Boolean) = viewModelScope.launch { preferences.setTtsAuto(v) }
     fun setTtsVoiceId(v: String) = viewModelScope.launch { preferences.setTtsVoiceId(v) }
+    fun setSpeechLanguage(v: String) = viewModelScope.launch { preferences.setSpeechLanguage(v) }
     fun setOverlayLocked(v: Boolean) = viewModelScope.launch { preferences.setOverlayLocked(v) }
     fun setOverlayIdleTimeoutSec(sec: Int) = viewModelScope.launch { preferences.setOverlayIdleTimeoutSec(sec) }
     fun setTheme(v: String) = viewModelScope.launch { preferences.setTheme(v) }
