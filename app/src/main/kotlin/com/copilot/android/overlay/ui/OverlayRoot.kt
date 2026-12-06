@@ -1,8 +1,6 @@
 package com.copilot.android.overlay.ui
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
@@ -28,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
@@ -75,7 +72,6 @@ fun OverlayRoot(
     val inferenceSource by viewModel.inferenceSource.collectAsState()
     val idleTimeoutSec by viewModel.idleTimeoutSec.collectAsState(initial = 30)
     val partialTranscript by viewModel.partialTranscript.collectAsState()
-    val currentSpokenWord by viewModel.currentSpokenWord.collectAsState()
     val errorRetryText by viewModel.errorRetryText.collectAsState()
 
     // Latest agent reply — the only "message" the sheet displays.
@@ -106,7 +102,6 @@ fun OverlayRoot(
             BottomSheet(
                 lastAgentText = lastAgentText,
                 partialTranscript = partialTranscript,
-                spokenWord = currentSpokenWord,
                 pendingActions = pendingActions,
                 pendingChoices = pendingChoices,
                 planProgress = planProgress,
@@ -141,7 +136,7 @@ fun OverlayRoot(
                 isSending = isSending,
                 pendingCount = pendingActions.size + pendingChoices.size,
                 onDrag = onDrag,
-                onTap = viewModel::toggleMic,
+                onTap = viewModel::onBubbleTap,
             )
         }
     }
@@ -224,7 +219,6 @@ private fun CollapsedPill(
 private fun BottomSheet(
     lastAgentText: String,
     partialTranscript: String,
-    spokenWord: String?,
     pendingActions: List<PendingAction>,
     pendingChoices: List<PendingChoice>,
     planProgress: OverlayViewModel.PlanProgress?,
@@ -249,16 +243,6 @@ private fun BottomSheet(
     onClose: () -> Unit,
 ) {
     var inputText by remember { mutableStateOf("") }
-
-    // Avatar pulse synced to Phonon word timestamps — a small "bounce" each
-    // time the spoken word advances, giving the persona a talking cadence.
-    val avatarScale = remember { Animatable(1f) }
-    LaunchedEffect(spokenWord) {
-        if (spokenWord != null) {
-            avatarScale.snapTo(1.22f)
-            avatarScale.animateTo(1f, animationSpec = tween(durationMillis = 180))
-        }
-    }
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
 
     // Collapse back to the pill after an idle period with nothing pending.
@@ -311,12 +295,7 @@ private fun BottomSheet(
                 )
                 Spacer(Modifier.width(8.dp))
                 Surface(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .graphicsLayer {
-                            scaleX = avatarScale.value
-                            scaleY = avatarScale.value
-                        },
+                    modifier = Modifier.size(24.dp),
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surface,
                 ) {
@@ -381,16 +360,6 @@ private fun BottomSheet(
                     }
                     else -> {
                         Column(modifier = Modifier.weight(1f)) {
-                            // Karaoke caption driven by Phonon word timestamps.
-                            spokenWord?.let { word ->
-                                Text(
-                                    text = word,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.secondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
                             Text(
                                 text = lastAgentText.ifBlank { "Say “Hey Copilot” or tap the mic" },
                                 style = MaterialTheme.typography.bodyMedium,

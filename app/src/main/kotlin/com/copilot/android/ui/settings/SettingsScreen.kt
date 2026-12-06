@@ -44,12 +44,9 @@ fun SettingsScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val wakeWordEnabled by viewModel.wakeWordEnabled.collectAsState(initial = false)
-    val liveVoiceEnabled by viewModel.liveVoiceEnabled.collectAsState(initial = false)
     val ttsEnabled by viewModel.ttsEnabled.collectAsState(initial = true)
     val ttsAuto by viewModel.ttsAuto.collectAsState(initial = true)
-    val ttsVoiceId by viewModel.ttsVoiceId.collectAsState(initial = "")
     val speechLanguage by viewModel.speechLanguage.collectAsState(initial = "")
-    val phononVoices by viewModel.phononVoices.collectAsState()
     val overlayLocked by viewModel.overlayLocked.collectAsState(initial = false)
     val idleTimeoutSec by viewModel.overlayIdleTimeoutSec.collectAsState(initial = 30)
     val theme by viewModel.theme.collectAsState(initial = "system")
@@ -201,16 +198,6 @@ fun SettingsScreen(
             }
             item {
                 SwitchSettingRow(
-                    icon = Icons.Outlined.GraphicEq,
-                    title = "Live Voice (Gemini)",
-                    subtitle = "Realtime voice conversation via the Gemini Live API. " +
-                        "Replaces on-device speech recognition and TTS when the mic is used.",
-                    checked = liveVoiceEnabled,
-                    onToggle = viewModel::setLiveVoiceEnabled,
-                )
-            }
-            item {
-                SwitchSettingRow(
                     icon = Icons.Outlined.VolumeUp,
                     title = "Voice Responses",
                     subtitle = "Agent responses are spoken aloud",
@@ -227,50 +214,6 @@ fun SettingsScreen(
                     onToggle = viewModel::setTtsAuto,
                     enabled = ttsEnabled,
                 )
-            }
-            item {
-                var expanded by remember { mutableStateOf(false) }
-                LaunchedEffect(ttsEnabled) {
-                    if (ttsEnabled) viewModel.refreshPhononVoices()
-                }
-                Box {
-                    ListItem(
-                        headlineContent = { Text("Assistant Voice") },
-                        supportingContent = {
-                            val selected = phononVoices.firstOrNull { it.voiceId == ttsVoiceId }
-                            Text(
-                                selected?.displayName?.ifBlank { null }
-                                    ?: selected?.voiceId
-                                    ?: "Default (${ttsVoiceId.ifBlank { "freya" }})",
-                            )
-                        },
-                        leadingContent = { Icon(Icons.Outlined.Mic, null) },
-                        modifier = Modifier.clickable(enabled = ttsEnabled) { expanded = true },
-                    )
-                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                        DropdownMenuItem(
-                            text = { Text("Default") },
-                            onClick = {
-                                viewModel.setTtsVoiceId("")
-                                expanded = false
-                            },
-                        )
-                        phononVoices.forEach { voice ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        voice.displayName.ifBlank { voice.voiceId } +
-                                            " (${voice.voiceId})",
-                                    )
-                                },
-                                onClick = {
-                                    viewModel.setTtsVoiceId(voice.voiceId)
-                                    expanded = false
-                                },
-                            )
-                        }
-                    }
-                }
             }
             item {
                 var expanded by remember { mutableStateOf(false) }
