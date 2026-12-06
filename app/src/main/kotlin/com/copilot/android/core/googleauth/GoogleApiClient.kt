@@ -1,5 +1,7 @@
 package com.copilot.android.core.googleauth
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import timber.log.Timber
@@ -48,38 +50,39 @@ class GoogleApiClient(private val authManager: GoogleAuthManager) {
     /** Returns the raw response body for non-JSON endpoints (e.g. Docs export). */
     suspend fun getText(url: String): String = request("GET", url, null) ?: ""
 
-    private suspend fun request(method: String, url: String, jsonBody: String?): String {
-        val token = authManager.accessToken()
-            ?: throw GoogleApiException(401, "Google account is not connected — connect it in Settings")
+    private suspend fun request(method: String, url: String, jsonBody: String?): String =
+        withContext(Dispatchers.IO) {
+            val token = authManager.accessToken()
+                ?: throw GoogleApiException(401, "Google account is not connected — connect it in Settings")
 
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            requestMethod = method
-            connectTimeout = 20_000
-            readTimeout = 30_000
-            setRequestProperty("Authorization", "Bearer $token")
-            setRequestProperty("Accept", "application/json")
-            if (jsonBody != null) {
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = method
+                connectTimeout = 20_000
+                readTimeout = 30_000
+                setRequestProperty("Authorization", "Bearer $token")
+                setRequestProperty("Accept", "application/json")
+                if (jsonBody != null) {
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                }
+            }
+            try {
+                if (jsonBody != null) {
+                    conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
+                }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val text = stream?.bufferedReader()?.readText().orEmpty()
+                if (code !in 200..299) {
+                    val detail = runCatching { JSONObject(text).optString("error") }.getOrDefault("")
+                    Timber.w("Google API %s %s -> %d %s", method, url, code, detail.take(200))
+                    throw GoogleApiException(code, apiErrorMessage(code, detail.ifBlank { text.take(200) }))
+                }
+                text
+            } finally {
+                conn.disconnect()
             }
         }
-        try {
-            if (jsonBody != null) {
-                conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
-            }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val text = stream?.bufferedReader()?.readText().orEmpty()
-            if (code !in 200..299) {
-                val detail = runCatching { JSONObject(text).optString("error") }.getOrDefault("")
-                Timber.w("Google API %s %s -> %d %s", method, url, code, detail.take(200))
-                throw GoogleApiException(code, apiErrorMessage(code, detail.ifBlank { text.take(200) }))
-            }
-            return text
-        } finally {
-            conn.disconnect()
-        }
-    }
 
     private fun apiErrorMessage(code: Int, detail: String): String = when (code) {
         401 -> "Google authorization expired — reconnect the account in Settings"

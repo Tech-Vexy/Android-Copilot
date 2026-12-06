@@ -32,6 +32,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.copilot.android.core.security.SensitiveAppGuard
 import com.copilot.android.core.shizuku.ShizukuManager
+import com.copilot.android.data.prefs.CopilotPreferences
 import com.copilot.android.service.CopilotAccessibilityService
 import com.copilot.android.service.CopilotDeviceAdminReceiver
 import com.copilot.android.service.CopilotNotificationListenerService
@@ -268,6 +269,7 @@ fun SettingsScreen(
                     phrases = wakeWordPhrases,
                     onAdd = viewModel::addWakeWordPhrase,
                     onRemove = viewModel::removeWakeWordPhrase,
+                    onReset = viewModel::resetWakeWordPhrases,
                 )
             }
 
@@ -739,6 +741,7 @@ private fun WakeWordPhrasesSection(
     phrases: Set<String>,
     onAdd: (String) -> Unit,
     onRemove: (String) -> Unit,
+    onReset: () -> Unit,
 ) {
     var showAddDialog by remember { mutableStateOf(false) }
     var phraseInput by remember { mutableStateOf("") }
@@ -760,17 +763,27 @@ private fun WakeWordPhrasesSection(
                 headlineContent = { Text(phrase) },
                 leadingContent = { Icon(Icons.Outlined.Mic, contentDescription = null) },
                 trailingContent = {
-                    IconButton(onClick = { onRemove(phrase) }) {
+                    IconButton(
+                        onClick = { onRemove(phrase) },
+                        enabled = phrases.size > 1,
+                    ) {
                         Icon(Icons.Outlined.Delete, contentDescription = "Remove phrase")
                     }
                 },
             )
         }
-        TextButton(
-            onClick = { phraseInput = ""; showAddDialog = true },
+        Row(
             modifier = Modifier.padding(start = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("Add phrase")
+            TextButton(onClick = { phraseInput = ""; showAddDialog = true }) {
+                Text("Add phrase")
+            }
+            if (phrases != CopilotPreferences.DEFAULT_WAKE_WORD_PHRASES) {
+                TextButton(onClick = onReset) {
+                    Text("Reset defaults")
+                }
+            }
         }
     }
 

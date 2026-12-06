@@ -30,7 +30,7 @@ class RedactingCrashTree : Timber.Tree() {
     }
 }
 
-private val PHONE_REGEX = Regex("""\+?[\d\s\-().]{7,15}""")
+private val PHONE_REGEX = Regex("""\+?(?=(?:[\s\-().]*\d){7,})[\d\s\-().]{5,17}\d\)?""")
 private val CONTACT_TAG_REGEX = Regex("""\[contact:[^\]]+]""")
 private val SMS_BODY_REGEX = Regex("""(sms_body|message_body)=[^&]*""")
 

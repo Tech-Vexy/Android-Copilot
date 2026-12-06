@@ -21,7 +21,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import timber.log.Timber
-
+import java.util.Locale
 /**
  * ViewModel for the overlay chat panel.
  * Bridges user input (text + voice) → [AgentRunner] → chat message list,
@@ -53,6 +53,10 @@ class OverlayViewModel(
     val pendingActions: StateFlow<List<PendingAction>> = agentRunner.pendingActions
     val pendingChoices: StateFlow<List<PendingChoice>> = agentRunner.pendingChoices
     val idleTimeoutSec: Flow<Int> = preferences.overlayIdleTimeoutSec
+
+    /** BCP-47 tag of the configured speech language, "" means system default. */
+    private val speechLanguageTag: StateFlow<String> = preferences.speechLanguage
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
 
     /** Latest model-reported plan progress ("step x/y — goal"), null when unknown. */
     data class PlanProgress(val goal: String, val currentStep: Int, val totalSteps: Int)
@@ -212,9 +216,12 @@ class OverlayViewModel(
     }
 
     /**
-     * Collapsed-bubble tap: Copilot greets the user aloud, then opens the mic
-     * so the next utterance is captured as a command. When TTS is disabled or
-     * fails, listening starts immediately.
+     * Collapsed-bubble tap: speaks a greeting then opens the mic for a voice
+     * command. The greeting is only spoken when TTS is enabled and the
+     * configured speech language is English (or unset, which defaults to the
+     * system locale). For other languages the mic opens immediately — a
+     * language-specific greeting table would be hard to maintain correctly,
+     * and the waveform animation already communicates readiness visually.
      */
     fun onBubbleTap() {
         if (_isSending.value) return
@@ -223,7 +230,21 @@ class OverlayViewModel(
             return
         }
         if (ttsManager.isBusy.value) ttsManager.stop()
-        ttsManager.speak(BUBBLE_GREETING) {
+
+        // Determine whether to greet: only when the effective language is English.
+        val langTag = speechLanguageTag.value
+        val effectiveLanguage = langTag.takeIf { it.isNotBlank() }
+            ?.let { runCatching { Locale.forLanguageTag(it) }.getOrNull() }
+            ?.language
+            ?.takeIf { it.isNotBlank() }
+            ?: Locale.getDefault().language
+        val isEnglish = effectiveLanguage.equals("en", ignoreCase = true)
+
+        if (isEnglish) {
+            ttsManager.speak(BUBBLE_GREETING) {
+                voiceInputManager.startListening()
+            }
+        } else {
             voiceInputManager.startListening()
         }
     }

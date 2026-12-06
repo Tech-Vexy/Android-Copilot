@@ -121,7 +121,13 @@ class GoogleWorkspaceAgent @Inject constructor(
                 "https://www.googleapis.com/calendar/v3/calendars/primary/events",
                 body,
             )
-            "Event created: '${ev.optString("summary")}' (${ev.optString("start")} → ${ev.optString("end")})." +
+            val createdStart = ev.optJSONObject("start")?.let {
+                it.optString("dateTime").ifBlank { it.optString("date") }
+            }.orEmpty().ifBlank { start }
+            val createdEnd = ev.optJSONObject("end")?.let {
+                it.optString("dateTime").ifBlank { it.optString("date") }
+            }.orEmpty().ifBlank { end }
+            "Event created: '${ev.optString("summary")}' ($createdStart → $createdEnd)." +
                 " Link: ${ev.optString("htmlLink")}"
         } catch (e: Exception) {
             apiError(e)

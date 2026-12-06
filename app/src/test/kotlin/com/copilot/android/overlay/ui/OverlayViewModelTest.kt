@@ -30,6 +30,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.util.Locale
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class OverlayViewModelTest {
@@ -42,6 +43,7 @@ class OverlayViewModelTest {
     private lateinit var wakeWordListeningFlow: MutableStateFlow<Boolean>
     private lateinit var speakingFlow: MutableStateFlow<Boolean>
     private lateinit var busyFlow: MutableStateFlow<Boolean>
+    private lateinit var speechLanguageFlow: MutableStateFlow<String>
     private lateinit var agentRunner: AgentRunner
     private lateinit var voiceInputManager: VoiceInputManager
     private lateinit var wakeWordDetector: WakeWordDetector
@@ -59,6 +61,7 @@ class OverlayViewModelTest {
         wakeWordListeningFlow = MutableStateFlow(false)
         speakingFlow = MutableStateFlow(false)
         busyFlow = MutableStateFlow(false)
+        speechLanguageFlow = MutableStateFlow("")
 
         agentRunner = mockk(relaxed = true) {
             every { conversationHistory } returns historyFlow
@@ -76,6 +79,7 @@ class OverlayViewModelTest {
         every { ttsManager.isBusy } returns busyFlow
         preferences = mockk {
             every { overlayIdleTimeoutSec } returns flowOf(30)
+            every { speechLanguage } returns speechLanguageFlow
         }
 
         viewModel = OverlayViewModel(
@@ -221,5 +225,44 @@ class OverlayViewModelTest {
         assertNull(viewModel.errorMessage.value)
         verify { ttsManager.stop() }
         verify { agentRunner.startNewSession() }
+    }
+
+    @Test
+    fun `onBubbleTap speaks English greeting before listening when speech language is English`() {
+        speechLanguageFlow.value = "en-US"
+        every { ttsManager.speak(any(), any()) } answers {
+            secondArg<(() -> Unit)?>()?.invoke()
+        }
+
+        viewModel.onBubbleTap()
+
+        verify { ttsManager.speak(any(), any()) }
+        verify { voiceInputManager.startListening() }
+    }
+
+    @Test
+    fun `onBubbleTap skips English greeting for non-English speech language`() {
+        speechLanguageFlow.value = "es-ES"
+
+        viewModel.onBubbleTap()
+
+        verify(exactly = 0) { ttsManager.speak(any(), any()) }
+        verify { voiceInputManager.startListening() }
+    }
+
+    @Test
+    fun `onBubbleTap uses system locale when speech language is blank`() {
+        val original = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.FRANCE)
+            speechLanguageFlow.value = ""
+
+            viewModel.onBubbleTap()
+
+            verify(exactly = 0) { ttsManager.speak(any(), any()) }
+            verify { voiceInputManager.startListening() }
+        } finally {
+            Locale.setDefault(original)
+        }
     }
 }

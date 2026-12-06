@@ -71,7 +71,7 @@ class CopilotPreferences @Inject constructor(
     }
     val speechLanguage: Flow<String> = store.data.map { it[Keys.SPEECH_LANGUAGE] ?: "" }
     val wakeWordPhrases: Flow<Set<String>> = store.data.map {
-        it[Keys.WAKE_WORD_PHRASES] ?: setOf("hey copilot", "okay copilot", "hi copilot")
+        it[Keys.WAKE_WORD_PHRASES]?.takeIf { set -> set.isNotEmpty() } ?: DEFAULT_WAKE_WORD_PHRASES
     }
     val googleAccountEmail: Flow<String?> = store.data.map { it[Keys.GOOGLE_ACCOUNT_EMAIL] }
     val googleRefreshToken: Flow<String?> = store.data.map { it[Keys.GOOGLE_REFRESH_TOKEN] }
@@ -143,15 +143,24 @@ class CopilotPreferences @Inject constructor(
     suspend fun addWakeWordPhrase(phrase: String) = store.edit { prefs ->
         val normalized = phrase.trim().lowercase()
         if (normalized.isNotEmpty()) {
-            val current = prefs[Keys.WAKE_WORD_PHRASES] ?: setOf("hey copilot", "okay copilot", "hi copilot")
+            val current = prefs[Keys.WAKE_WORD_PHRASES]?.takeIf { it.isNotEmpty() }
+                ?: DEFAULT_WAKE_WORD_PHRASES
             prefs[Keys.WAKE_WORD_PHRASES] = current + normalized
         }
     }
 
     suspend fun removeWakeWordPhrase(phrase: String) = store.edit { prefs ->
         val normalized = phrase.trim().lowercase()
-        val current = prefs[Keys.WAKE_WORD_PHRASES] ?: setOf("hey copilot", "okay copilot", "hi copilot")
-        prefs[Keys.WAKE_WORD_PHRASES] = current - normalized
+        val current = prefs[Keys.WAKE_WORD_PHRASES]?.takeIf { it.isNotEmpty() }
+            ?: DEFAULT_WAKE_WORD_PHRASES
+        val remaining = current - normalized
+        if (remaining.isNotEmpty()) {
+            prefs[Keys.WAKE_WORD_PHRASES] = remaining
+        }
+    }
+
+    suspend fun resetWakeWordPhrases() = store.edit { prefs ->
+        prefs[Keys.WAKE_WORD_PHRASES] = DEFAULT_WAKE_WORD_PHRASES
     }
 
     suspend fun setWakeWordPhrases(phrases: Set<String>) = store.edit { prefs ->
@@ -159,7 +168,7 @@ class CopilotPreferences @Inject constructor(
             .map { it.trim().lowercase() }
             .filter { it.isNotEmpty() }
             .toSet()
-            .ifEmpty { setOf("hey copilot", "okay copilot", "hi copilot") }
+            .ifEmpty { DEFAULT_WAKE_WORD_PHRASES }
     }
 
     // -----------------------------------------------------------------------
@@ -217,4 +226,9 @@ class CopilotPreferences @Inject constructor(
     suspend fun getGoogleAccessToken(): String? = store.data.first()[Keys.GOOGLE_ACCESS_TOKEN]
     suspend fun getGoogleTokenExpiryEpochSec(): Long =
         store.data.first()[Keys.GOOGLE_TOKEN_EXPIRY] ?: 0L
+
+    companion object {
+        val DEFAULT_WAKE_WORD_PHRASES: Set<String> =
+            setOf("hey copilot", "okay copilot", "hi copilot")
+    }
 }

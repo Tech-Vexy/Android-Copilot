@@ -39,7 +39,7 @@ class SettingsViewModel @Inject constructor(
     val pausedPackages: Flow<Set<String>> = preferences.pausedPackages
     val speechLanguage: Flow<String> = preferences.speechLanguage
     val wakeWordPhrases: StateFlow<Set<String>> = preferences.wakeWordPhrases
-        .stateIn(viewModelScope, SharingStarted.Eagerly, setOf("hey copilot", "okay copilot", "hi copilot"))
+        .stateIn(viewModelScope, SharingStarted.Eagerly, CopilotPreferences.DEFAULT_WAKE_WORD_PHRASES)
 
     /** Shizuku privileged-bridge state for the Settings status row. */
     val shizukuState: StateFlow<ShizukuManager.State> = shizukuManager.state
@@ -96,6 +96,9 @@ class SettingsViewModel @Inject constructor(
     }
     fun removeWakeWordPhrase(phrase: String) = viewModelScope.launch {
         preferences.removeWakeWordPhrase(phrase)
+    }
+    fun resetWakeWordPhrases() = viewModelScope.launch {
+        preferences.resetWakeWordPhrases()
     }
     fun requestShizukuPermission() = shizukuManager.requestPermission()
 

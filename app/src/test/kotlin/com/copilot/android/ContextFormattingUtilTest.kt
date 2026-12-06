@@ -91,4 +91,15 @@ class ContextFormattingUtilTest {
         assertTrue(formatted.contains("DND: on"))
         assertTrue(formatted.contains("Airplane mode: on"))
     }
+
+    @Test
+    fun `format includes media volume when present`() {
+        val snapshot = DeviceContextSnapshot(
+            systemState = DeviceContextSnapshot.SystemState(
+                mediaVolumePercent = 65,
+            )
+        )
+        val formatted = ContextFormattingUtil.format(snapshot)
+        assertTrue(formatted.contains("Media volume: 65%"))
+    }
 }

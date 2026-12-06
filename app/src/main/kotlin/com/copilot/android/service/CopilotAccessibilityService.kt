@@ -128,21 +128,25 @@ class CopilotAccessibilityService : AccessibilityService() {
             contextProvider.updateScreenText(null)
             return
         }
-        val texts = mutableListOf<String>()
-        collectText(rootNode, texts, 0, maxDepth = 8)
+        val texts = linkedSetOf<String>()
+        try {
+            collectText(rootNode, texts, 0, maxDepth = MAX_CONTENT_DEPTH)
+        } finally {
+            rootNode.recycle()
+        }
+        val textList = texts.toList()
         contextProvider.updateScreenText(
             DeviceContextSnapshot.ScreenText(
-                nodeCount = texts.size,
-                visibleText = SensitiveAppGuard.redactScreenLines(texts),
-                maxDepth = 8,
+                nodeCount = textList.size,
+                visibleText = SensitiveAppGuard.redactScreenLines(textList),
+                maxDepth = MAX_CONTENT_DEPTH,
             )
         )
-        rootNode.recycle()
     }
 
     private fun collectText(
         node: AccessibilityNodeInfo?,
-        result: MutableList<String>,
+        result: MutableSet<String>,
         depth: Int,
         maxDepth: Int,
     ) {
@@ -154,7 +158,7 @@ class CopilotAccessibilityService : AccessibilityService() {
         val text = node.text?.toString()
         val desc = node.contentDescription?.toString()
         listOfNotNull(text, desc).forEach { t ->
-            if (t.isNotBlank() && !result.contains(t)) result.add(t)
+            if (t.isNotBlank()) result.add(t)
         }
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
@@ -342,7 +346,7 @@ class CopilotAccessibilityService : AccessibilityService() {
         maxNodes: Int,
         depth: Int,
     ) {
-        if (out.size >= maxNodes || depth > MAX_NODE_SEARCH_DEPTH) return
+        if (out.size >= maxNodes || depth > MAX_CONTENT_DEPTH) return
         // Password subtrees are excluded — credentials must not reach the agent.
         if (node.isPassword) return
 
@@ -423,6 +427,12 @@ class CopilotAccessibilityService : AccessibilityService() {
         private const val MAX_CLICK_ANCESTOR_DEPTH = 10
         private const val MAX_SCREEN_NODES = 60
         private const val NODE_TEXT_LIMIT = 80
+        /**
+         * Maximum depth for screen-text collection and node inspection.
+         * Modern apps (especially those using Jetpack Compose) can have deep view
+         * hierarchies. 12 gives good coverage without excessive recursion overhead.
+         */
+        private const val MAX_CONTENT_DEPTH = 12
 
         @Volatile
         var instance: CopilotAccessibilityService? = null

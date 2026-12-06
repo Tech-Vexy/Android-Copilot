@@ -32,7 +32,7 @@ import javax.inject.Singleton
  * On-device wake word detection ("Hey Copilot").
  *
  * Uses [SpeechRecognizer] in a continuous partial-results loop: every
- * hypothesis is checked against [WAKE_WORD_REGEX] on-device — no audio leaves
+ * hypothesis is checked against [wakeWordRegex] on-device — no audio leaves
  * the device and no extra model dependency is required. When the phrase is
  * heard the detector releases the microphone and delegates to
  * [VoiceInputManager.startListening] for the actual command; when voice
@@ -59,10 +59,18 @@ class WakeWordDetector @Inject constructor(
     @Volatile
     private var speechLanguageTag = ""
 
+    @Volatile
+    private var wakeWordRegex: Regex = WAKE_WORD_REGEX
+
     init {
         scope.launch {
             preferences.speechLanguage.collect { tag ->
                 speechLanguageTag = tag
+            }
+        }
+        scope.launch {
+            preferences.wakeWordPhrases.collect { phrases ->
+                wakeWordRegex = buildWakeWordRegex(phrases)
             }
         }
     }
@@ -158,7 +166,7 @@ class WakeWordDetector @Inject constructor(
                     ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull()
                     ?: return
-                if (WAKE_WORD_REGEX.containsMatchIn(text)) {
+                if (wakeWordRegex.containsMatchIn(text)) {
                     onWakeWordDetected()
                 }
             }
@@ -170,7 +178,7 @@ class WakeWordDetector @Inject constructor(
                     ?.firstOrNull()
                 // Some recognizers only deliver final results — the wake phrase
                 // must be checked here too, not just in partials.
-                if (best != null && WAKE_WORD_REGEX.containsMatchIn(best)) {
+                if (best != null && wakeWordRegex.containsMatchIn(best)) {
                     onWakeWordDetected(best)
                     return
                 }
@@ -215,7 +223,7 @@ class WakeWordDetector @Inject constructor(
     private fun onWakeWordDetected(triggerText: String? = null) {
         Timber.i("Wake word detected")
         val tail = triggerText
-            ?.let { WAKE_WORD_REGEX.replaceFirst(it, "") }
+            ?.let { wakeWordRegex.replaceFirst(it, "") }
             ?.trim()
             ?.trimStart(',', '.', '!', '?', ' ')
         stopRecognition()
@@ -262,8 +270,31 @@ class WakeWordDetector @Inject constructor(
         putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, SILENCE_TIMEOUT_MS)
     }
 
-    private companion object {
-        val WAKE_WORD_REGEX = Regex("""(?i)\b(?:hey|ok|okay|hi)\s+copilot\b""")
+    internal companion object {
+        val DEFAULT_PHRASES: Set<String> = setOf("hey copilot", "okay copilot", "hi copilot")
+        val WAKE_WORD_REGEX: Regex = buildWakeWordRegex(DEFAULT_PHRASES)
+
+        /**
+         * Compiles a case-insensitive word-boundary regex matching any phrase
+         * in [phrases], collapsing internal whitespace to `\s+` and falling
+         * back to [DEFAULT_PHRASES] when no non-blank phrases remain.
+         */
+        fun buildWakeWordRegex(phrases: Set<String>): Regex {
+            val cleaned = phrases
+                .asSequence()
+                .map { it.trim().lowercase() }
+                .filter { it.isNotEmpty() }
+                .toList()
+                .ifEmpty { DEFAULT_PHRASES.toList() }
+            val alternatives = cleaned.joinToString("|") { phrase ->
+                phrase.split(WHITESPACE_REGEX)
+                    .filter { it.isNotEmpty() }
+                    .joinToString("""\s+""") { Regex.escape(it) }
+            }
+            return Regex("""(?i)\b(?:$alternatives)\b""")
+        }
+
+        private val WHITESPACE_REGEX = Regex("""\s+""")
         const val RESTART_DELAY_MS = 400L
         const val MAX_RESTART_DELAY_MS = 4000L
         const val SILENCE_TIMEOUT_MS = 4000L

@@ -148,7 +148,9 @@ class AgentRunner @Inject constructor(
             foregroundPkg.lowercase() in preferences.pausedPackages.first()
         ) {
             Timber.i("Message ignored — Copilot paused in %s", foregroundPkg)
-            emit(AgentEvent.Token("Copilot is paused in this app."))
+            val pausedMsg = "Copilot is paused in this app."
+            emit(AgentEvent.Token(pausedMsg))
+            emit(AgentEvent.ResponseComplete(pausedMsg, InferenceSource.ON_DEVICE))
             return@flow
         }
 
@@ -190,9 +192,12 @@ class AgentRunner @Inject constructor(
                     return@flow
                 }
                 NEGATIVE_REGEX.matches(userText.trim()) -> {
-                    rejectAction(action.id)
+                    pendingActionsMap.remove(action.id)
+                    pendingResumes.remove(action.id)
+                    _pendingActions.value = pendingActionsMap.values.toList()
+                    persistExchange(userText, "❌ Cancelled: ${action.title}", sid)
                     emit(AgentEvent.Token("❌ Cancelled.\n"))
-                    persistExchange(userText, "❌ Cancelled.", sid)
+                    emit(AgentEvent.ResponseComplete("❌ Cancelled.", InferenceSource.ON_DEVICE))
                     return@flow
                 }
             }
@@ -243,7 +248,6 @@ class AgentRunner @Inject constructor(
                 useComputerUseModel = useComputerUseModel,
                 priorNotes = emptyList(),
             ) { emit(it) }
-
             persistExchange(userText, turn.fullText, sid, includeAgent = turn.fullText.isNotBlank())
             emit(AgentEvent.ResponseComplete(turn.fullText, turn.source))
 
@@ -277,6 +281,8 @@ class AgentRunner @Inject constructor(
         val useComputerUseModel: Boolean,
         val priorNotes: List<String>,
         val attemptedActions: Set<ActionAttemptKey> = emptySet(),
+        /** Pre-built system prompt for this turn — avoids a redundant DB query on resume. */
+        val systemPrompt: String = "",
     )
 
     /** Internal handle for a parked [PendingChoice]. */
@@ -297,6 +303,10 @@ class AgentRunner @Inject constructor(
      * [firstPrompt], executes any requested actions one at a time, and keeps
      * going until the model produces no further action or a gate interrupts
      * (confirmation, choice, step limit, repeated-action guard).
+     *
+     * [systemPromptOverride] lets the caller supply a pre-built system prompt
+     * so that follow-up inference calls within the same user request reuse the
+     * same memory snapshot rather than querying the DB on every step.
      */
     private suspend fun runAgentTurn(
         userText: String,
@@ -304,8 +314,13 @@ class AgentRunner @Inject constructor(
         useComputerUseModel: Boolean,
         priorNotes: List<String>,
         priorAttempts: Set<ActionAttemptKey> = emptySet(),
+        systemPromptOverride: String? = null,
         emit: suspend (AgentEvent) -> Unit,
     ): AgentTurnResult {
+        // Build the system prompt once per turn. Follow-up steps within the loop
+        // will reuse it via systemPromptOverride rather than re-querying memory.
+        val systemPrompt = systemPromptOverride ?: buildSystemPrompt(userText)
+
         var accumulatedText = ""
         var finalSource = InferenceSource.CLOUD
         var failure: AgentEvent.Error? = null
@@ -313,7 +328,7 @@ class AgentRunner @Inject constructor(
 
         streamForRequest(
             useComputerUseModel = useComputerUseModel,
-            systemPrompt = buildSystemPrompt(userText),
+            systemPrompt = systemPrompt,
             userPrompt = firstPrompt,
         ).collect { result ->
             when (result) {
@@ -385,6 +400,7 @@ class AgentRunner @Inject constructor(
                     useComputerUseModel = useComputerUseModel,
                     priorNotes = resultNotes.toList(),
                     attemptedActions = attemptedActions.toSet(),
+                    systemPrompt = systemPrompt,
                 ),
             )
             outcome.event?.let { emit(it) }
@@ -408,7 +424,8 @@ class AgentRunner @Inject constructor(
             var followUpToolCalls = emptyList<ModelToolCall>()
             streamForRequest(
                 useComputerUseModel = useComputerUseModel,
-                systemPrompt = buildSystemPrompt(userText),
+                // Reuse the same system prompt for all follow-up steps in this turn.
+                systemPrompt = systemPrompt,
                 userPrompt = followUpPrompt,
             ).collect { result ->
                 when (result) {
@@ -834,11 +851,14 @@ class AgentRunner @Inject constructor(
                 useComputerUseModel = resume.useComputerUseModel,
                 priorNotes = resume.priorNotes,
                 priorAttempts = resume.attemptedActions,
+                systemPromptOverride = resume.systemPrompt.ifBlank { null },
             ) { emit(it) }
             if (turn.fullText.isNotBlank()) {
                 appendAgentMessageNow(turn.fullText, sid)
             }
             emit(AgentEvent.ResponseComplete(turn.fullText, turn.source))
+        } else {
+            emit(AgentEvent.ResponseComplete(text, InferenceSource.CLOUD))
         }
     }
 
@@ -894,11 +914,18 @@ class AgentRunner @Inject constructor(
                 useComputerUseModel = context.resume.useComputerUseModel,
                 priorNotes = context.resume.priorNotes,
                 priorAttempts = context.resume.attemptedActions,
+                systemPromptOverride = context.resume.systemPrompt.ifBlank { null },
             ) { emit(it) }
             if (turn.fullText.isNotBlank()) {
                 appendAgentMessageNow(turn.fullText, sid)
             }
             emit(AgentEvent.ResponseComplete(turn.fullText, turn.source))
+        } else if (outcome.event == null || outcome.event is AgentEvent.ToolCall) {
+            val message = outcome.note.orEmpty()
+            if (message.isNotBlank()) {
+                appendAgentMessageNow(message, sid)
+            }
+            emit(AgentEvent.ResponseComplete(message, InferenceSource.CLOUD))
         }
     }
 

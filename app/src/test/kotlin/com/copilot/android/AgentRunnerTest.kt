@@ -469,6 +469,60 @@ class AgentRunnerTest {
         assertFalse(r.sessionId == oldSessionId)
         coVerify(timeout = 2000) { preferences.setCurrentSessionId(r.sessionId) }
     }
+
+    @Test
+    fun `confirmAction failure still emits ResponseComplete so TTS stream closes`() = runTest {
+        every { actionExecutor.riskFor("makeCall") } returns RiskTier.IRREVERSIBLE
+        coEvery { actionExecutor.execute("makeCall", any()) } returns ActionResult.Failure("Call permission denied")
+        val riskyEngine = FakeInferenceEngine(
+            scriptedResponse = "ACTION:{\"tool\":\"makeCall\",\"args\":{\"phoneNumber\":\"+15551234\"}}",
+            latencyMs = 0,
+        )
+        val r = buildRunner(riskyEngine)
+        r.sendMessage("call mum").toList()
+
+        val actionId = r.pendingActions.value.first().id
+        val events = r.confirmAction(actionId).toList()
+
+        val complete = events.filterIsInstance<AgentEvent.ResponseComplete>()
+        assertEquals(1, complete.size)
+        assertTrue(complete[0].fullText.contains("Call permission denied"))
+    }
+
+    @Test
+    fun `replying no emits ResponseComplete and removes pending action`() = runTest {
+        every { actionExecutor.riskFor("makeCall") } returns RiskTier.CONFIRM
+        val riskyEngine = FakeInferenceEngine(
+            scriptedResponse = "ACTION:{\"tool\":\"makeCall\",\"args\":{\"phoneNumber\":\"+1555\"}}",
+            latencyMs = 0,
+        )
+        val r = buildRunner(riskyEngine)
+        r.sendMessage("call mum").toList()
+
+        val events = r.sendMessage("no").toList()
+
+        assertTrue(r.pendingActions.value.isEmpty())
+        assertEquals(1, events.filterIsInstance<AgentEvent.ResponseComplete>().size)
+    }
+
+    @Test
+    fun `paused foreground app emits ResponseComplete`() = runTest {
+        every { preferences.pausedPackages } returns flowOf(setOf("com.bank.app"))
+        snapshotState.value = DeviceContextSnapshot(
+            foregroundApp = DeviceContextSnapshot.ForegroundApp(
+                packageName = "com.bank.app",
+                activityName = null,
+                appLabel = "Bank",
+            ),
+        )
+
+        val events = runner.sendMessage("hello").toList()
+
+        val complete = events.filterIsInstance<AgentEvent.ResponseComplete>()
+        assertEquals(1, complete.size)
+        assertTrue(complete[0].fullText.contains("paused"))
+        assertEquals(0, engine.streamCalls)
+    }
 }
 
 private class ScriptedAgentInferenceEngine(

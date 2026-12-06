@@ -53,6 +53,7 @@ data class DeviceContextSnapshot(
         val isAirplaneMode: Boolean = false,
         val localTime: String = "",
         val coarseLocationLabel: String? = null,
+        val mediaVolumePercent: Int? = null,
     )
 
     enum class RingerMode { SILENT, VIBRATE, NORMAL, UNKNOWN }
@@ -115,6 +116,7 @@ object ContextFormattingUtil {
                 appendLine("Bluetooth: ${if (isBluetoothEnabled) "on" else "off"}")
                 appendLine("Mobile data: ${if (isMobileDataConnected) "connected" else "disconnected"}")
                 appendLine("Ringer: ${ringerMode.name.lowercase()}")
+                mediaVolumePercent?.let { appendLine("Media volume: $it%") }
                 appendLine("DND: ${if (isDoNotDisturb) "on" else "off"}")
                 appendLine("Airplane mode: ${if (isAirplaneMode) "on" else "off"}")
                 coarseLocationLabel?.let { appendLine("Location (coarse): $it") }
