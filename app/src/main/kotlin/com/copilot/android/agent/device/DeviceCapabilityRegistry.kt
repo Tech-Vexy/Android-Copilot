@@ -60,13 +60,16 @@ class DeviceCapabilityRegistry @Inject constructor(
         ),
         CapabilityGroup(
             id = "device.display.power",
-            description = "Screen brightness",
-            tools = setOf("setBrightness"),
+            description = "Screen brightness, screen on/off (on/off need Shizuku)",
+            tools = setOf("setBrightness", "turnScreenOn", "turnScreenOff"),
         ),
         CapabilityGroup(
             id = "device.notifications.dnd",
             description = "Do Not Disturb and notification shade actions",
-            tools = setOf("setDoNotDisturb", "readNotifications", "dismissNotification"),
+            tools = setOf(
+                "setDoNotDisturb", "readNotifications", "dismissNotification",
+                "triggerNotificationAction",
+            ),
         ),
         CapabilityGroup(
             id = "device.apps",
@@ -187,6 +190,9 @@ class DeviceCapabilityRegistry @Inject constructor(
                 if (shizukuManager?.isReady() != true) return false
             "wipeDevice" ->
                 if (!isDeviceOwner() && !isProfileOwner()) return false
+            // Screen on/off go through the Shizuku shell bridge.
+            "turnScreenOn", "turnScreenOff" ->
+                if (shizukuManager?.isReady() != true) return false
         }
         val group = groups.firstOrNull { toolName in it.tools }
         if (group?.id == "device.shizuku" && toolName != "shizukuStatus") {

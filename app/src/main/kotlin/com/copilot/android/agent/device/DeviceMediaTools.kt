@@ -115,4 +115,19 @@ class NotificationTools @Inject constructor(
         else
             ActionResult.Failure("Failed to send reply — notification may not support inline replies")
     }
+
+    /**
+     * Taps a notification action button by its visible label (e.g. "Archive").
+     * IRREVERSIBLE — the button can trigger arbitrary app behavior.
+     */
+    fun triggerNotificationAction(key: String, actionLabel: String): ActionResult {
+        val service = getService()
+            ?: return ActionResult.Failure("Notification Listener Service not connected")
+        return if (service.performNotificationAction(key, actionLabel))
+            ActionResult.Success("Notification action '$actionLabel' triggered")
+        else
+            ActionResult.Failure(
+                "Failed to trigger action — notification may be gone or has no matching button",
+            )
+    }
 }

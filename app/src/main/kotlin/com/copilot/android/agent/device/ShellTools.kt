@@ -192,6 +192,22 @@ class ShellTools @Inject constructor(
         }
     }
 
+    /** Wakes the device display via KEYCODE_WAKEUP (224). SAFE tier. */
+    fun turnScreenOn(): ActionResult {
+        unavailable()?.let { return it }
+        shizuku.exec("input keyevent 224")
+            ?: return ActionResult.Failure("Shizuku command failed")
+        return ActionResult.Success("Screen turned on")
+    }
+
+    /** Puts the device to sleep via KEYCODE_SLEEP (223). CONFIRM tier. */
+    fun turnScreenOff(): ActionResult {
+        unavailable()?.let { return it }
+        shizuku.exec("input keyevent 223")
+            ?: return ActionResult.Failure("Shizuku command failed")
+        return ActionResult.Success("Screen turned off")
+    }
+
     /** Reads an app's standby bucket via `am get-standby-bucket`. */
     fun getAppStandbyBucket(packageName: String?): ActionResult {
         unavailable()?.let { return it }

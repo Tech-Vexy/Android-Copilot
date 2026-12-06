@@ -5,6 +5,7 @@ import com.copilot.android.core.ChoiceOption
 import com.copilot.android.core.admin.DeviceAdminManager
 import com.copilot.android.core.Contact
 import com.copilot.android.core.RiskTier
+import com.copilot.android.data.db.AuditLogWriter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -31,6 +32,7 @@ class DeviceActionExecutor @Inject constructor(
     private val toolTelemetry: ToolTelemetry? = null,
     private val shellTools: ShellTools? = null,
     private val deviceAdminManager: DeviceAdminManager? = null,
+    private val auditLog: AuditLogWriter? = null,
 ) {
     constructor(
         systemSettingsTools: SystemSettingsTools,
@@ -57,6 +59,16 @@ class DeviceActionExecutor @Inject constructor(
             canonical,
             success = result is ActionResult.Success,
             durationMs = System.currentTimeMillis() - start,
+        )
+        auditLog?.record(
+            toolName = canonical,
+            args = args,
+            success = result is ActionResult.Success,
+            resultSummary = when (result) {
+                is ActionResult.Success -> result.message
+                is ActionResult.Failure -> result.message
+            },
+            riskTier = riskFor(canonical),
         )
         // Post-action verification: read back state for tools that support it
         // and surface the outcome to the model so it can react to drift.
@@ -208,6 +220,12 @@ class DeviceActionExecutor @Inject constructor(
         "setWifi" -> systemSettingsTools.setWifi(args.bool("enabled"))
         "setBluetooth" -> systemSettingsTools.setBluetooth(args.bool("enabled"))
         "setBrightness" -> systemSettingsTools.setBrightness(args.int("level", 50))
+        "turnScreenOn" ->
+            shellTools?.turnScreenOn()
+                ?: ActionResult.Failure("Shizuku tools are not available")
+        "turnScreenOff" ->
+            shellTools?.turnScreenOff()
+                ?: ActionResult.Failure("Shizuku tools are not available")
         "setDoNotDisturb" -> systemSettingsTools.setDoNotDisturb(args.bool("enabled"))
         "setAirplaneMode" -> systemSettingsTools.setAirplaneMode(args.bool("enabled"))
         "setRingerMode" -> systemSettingsTools.setRingerMode(args.enum("mode", RingerModeArg.NORMAL))
@@ -305,7 +323,15 @@ class DeviceActionExecutor @Inject constructor(
             val list = mediaNotificationTools.readNotifications()
             if (list.isEmpty()) ActionResult.Success("No notifications")
             else ActionResult.Success(
-                list.take(10).joinToString("; ") { "[${it.appLabel}] ${it.title}: ${it.content}" }
+                list.take(10).joinToString("; ") { n ->
+                    buildString {
+                        append("[${n.appLabel}] ${n.title}: ${n.content}")
+                        if (n.actionLabels.isNotEmpty()) {
+                            append(" (actions: ${n.actionLabels.joinToString("/")})")
+                        }
+                        if (n.hasRemoteInput) append(" (inline reply)")
+                    }
+                },
             )
         }
         "dismissNotification" -> {
@@ -316,6 +342,12 @@ class DeviceActionExecutor @Inject constructor(
             val key = args["key"] ?: return ActionResult.Failure("Missing required arg: key")
             val reply = args["reply"] ?: return ActionResult.Failure("Missing required arg: reply")
             mediaNotificationTools.replyToNotification(key, reply)
+        }
+        "triggerNotificationAction" -> {
+            val key = args["key"] ?: return ActionResult.Failure("Missing required arg: key")
+            val label = args["action"] ?: args["actionLabel"]
+                ?: return ActionResult.Failure("Missing required arg: action")
+            mediaNotificationTools.triggerNotificationAction(key, label)
         }
         "undoLast" -> UndoJournal.undoLast()
 
@@ -498,6 +530,9 @@ class DeviceActionExecutor @Inject constructor(
             put("readNotifications", RiskTier.SAFE)
             put("dismissNotification", RiskTier.SAFE)
             put("replyToNotification", RiskTier.IRREVERSIBLE)
+            put("triggerNotificationAction", RiskTier.IRREVERSIBLE)
+            put("turnScreenOn", RiskTier.SAFE)
+            put("turnScreenOff", RiskTier.CONFIRM)
             put("getAvailableSims", RiskTier.SAFE)
             put("shizukuStatus", RiskTier.SAFE)
             put("deepDiagnostics", RiskTier.SAFE)

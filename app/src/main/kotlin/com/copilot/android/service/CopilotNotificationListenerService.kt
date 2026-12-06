@@ -73,6 +73,10 @@ class CopilotNotificationListenerService : NotificationListenerService() {
             val hasRemote = sbn.notification.actions?.any { action ->
                 action.remoteInputs?.isNotEmpty() == true
             } == true
+            val actionLabels = sbn.notification.actions
+                ?.filter { it.remoteInputs.isNullOrEmpty() }
+                ?.mapNotNull { it.title?.toString()?.takeIf(String::isNotBlank) }
+                ?: emptyList()
             NotificationSummary(
                 key = sbn.key,
                 appLabel = appLabel,
@@ -82,6 +86,7 @@ class CopilotNotificationListenerService : NotificationListenerService() {
                 timestamp = sbn.postTime,
                 isClearable = sbn.isClearable,
                 hasRemoteInput = hasRemote,
+                actionLabels = actionLabels,
             )
         }
     }
@@ -154,6 +159,33 @@ class CopilotNotificationListenerService : NotificationListenerService() {
             true
         } catch (e: Exception) {
             Timber.e(e, "Failed to reply to notification key=%s", key)
+            false
+        }
+    }
+
+    /**
+     * Taps a notification action button (e.g. "Archive", "Delete") matched by
+     * [actionLabel]. IRREVERSIBLE tier — buttons can trigger arbitrary app
+     * behavior, so callers must confirm first.
+     */
+    fun performNotificationAction(key: String, actionLabel: String): Boolean {
+        return try {
+            val sbn = activeNotifications?.firstOrNull { it.key == key }
+                ?: return false
+            if (SensitiveAppGuard.isProtected(sbn.packageName)) {
+                Timber.w("Notification action blocked by privacy shield for %s", sbn.packageName)
+                return false
+            }
+            val wanted = actionLabel.trim()
+            val action = sbn.notification.actions?.firstOrNull { candidate ->
+                candidate.title?.toString()?.equals(wanted, ignoreCase = true) == true
+            } ?: sbn.notification.actions?.firstOrNull { candidate ->
+                candidate.title?.toString()?.contains(wanted, ignoreCase = true) == true
+            } ?: return false
+            action.actionIntent.send(applicationContext, 0, null)
+            true
+        } catch (e: Exception) {
+            Timber.e(e, "Failed to trigger notification action key=%s label=%s", key, actionLabel)
             false
         }
     }

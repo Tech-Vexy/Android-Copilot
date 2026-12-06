@@ -26,6 +26,8 @@ object AgentToolDeclarations {
             "enabled" to Schema.boolean("true to enable, false to disable"), required = setOf("enabled")),
         fn("setBrightness", "Set screen brightness.",
             "level" to Schema.integer("Brightness percentage 0-100"), required = setOf("level")),
+        fn("turnScreenOn", "Wake the device display (needs Shizuku).", required = emptySet()),
+        fn("turnScreenOff", "Put the device display to sleep (needs Shizuku; asks for confirmation).", required = emptySet()),
         fn("setDoNotDisturb", "Enable or disable Do Not Disturb.",
             "enabled" to Schema.boolean("true to enable DND"), required = setOf("enabled")),
         fn("setAirplaneMode", "Open Airplane Mode settings to toggle it.",
@@ -99,6 +101,9 @@ object AgentToolDeclarations {
         fn("replyToNotification", "Reply to a notification that supports inline reply.",
             "key" to Schema.string("Notification key"),
             "reply" to Schema.string("Reply text"), required = setOf("key", "reply")),
+        fn("triggerNotificationAction", "Tap a notification action button (e.g. Archive, Delete, Snooze). Use readNotifications first to see available action labels.",
+            "key" to Schema.string("Notification key"),
+            "action" to Schema.string("Action button label, e.g. 'Archive'"), required = setOf("key", "action")),
         fn("undoLast", "Undo the last reversible device change.", required = emptySet()),
 
         // ---- Content enrichment ----
