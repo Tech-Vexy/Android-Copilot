@@ -72,6 +72,9 @@ object SensitiveAppGuard {
     )
     private val otpDigitsPattern = Regex("""\b\d{4,8}\b""")
 
+    /** Card-number-shaped runs (13–19 digits) — redacted unconditionally. */
+    private val cardDigitsPattern = Regex("""\b\d{13,19}\b""")
+
     @Synchronized
     fun setCustomProtectedPackages(packages: Set<String>) {
         customProtectedPackages = packages
@@ -158,6 +161,24 @@ object SensitiveAppGuard {
             otpRedacted = otpRedacted,
         )
     }
+
+    /**
+     * Redacts secret-looking content from arbitrary text before it can reach
+     * the cloud model: digit runs on lines containing OTP keywords, and
+     * card-number-shaped digit sequences anywhere. Used for screen text,
+     * UI node dumps, and confirmation-notification bodies.
+     */
+    fun redactForDisplay(text: String): String {
+        var out = text
+        if (otpKeywordPattern.containsMatchIn(out)) {
+            out = otpDigitsPattern.replace(out, "[REDACTED]")
+        }
+        return cardDigitsPattern.replace(out, "[REDACTED]")
+    }
+
+    /** Redacts each line of screen text before it is stored or prompted. */
+    fun redactScreenLines(lines: List<String>): List<String> =
+        lines.map(::redactForDisplay)
 }
 
 data class SecurityDecision(

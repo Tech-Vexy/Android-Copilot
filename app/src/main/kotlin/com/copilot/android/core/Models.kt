@@ -32,6 +32,8 @@ data class NotificationSummary(
     val timestamp: Long,
     val isClearable: Boolean,
     val hasRemoteInput: Boolean = false,
+    /** Titles of tappable action buttons (e.g. "Archive", "Reply", "Delete"). */
+    val actionLabels: List<String> = emptyList(),
 )
 
 /** Where the inference for a response came from. */

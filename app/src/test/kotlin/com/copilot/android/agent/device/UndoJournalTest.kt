@@ -21,26 +21,53 @@ class UndoJournalTest {
     }
 
     @Test
-    fun `undoLast runs most recent restore`() = runTest {
-        var first = 0
-        var second = 0
+    fun `undoLast replays most recent restore spec`() = runTest {
+        val calls = mutableListOf<Pair<String, Map<String, String>>>()
+        UndoJournal.restoreHandler = { tool, args ->
+            calls += tool to args
+            ActionResult.Success("restored")
+        }
+
         UndoJournal.record(
-            UndoJournal.Entry(toolName = "setVolume", description = "first") {
-                first++
-                ActionResult.Success("first restored")
-            }
+            UndoJournal.Entry(
+                toolName = "setVolume",
+                description = "first",
+                restoreTool = "setVolume",
+                restoreArgs = mapOf("level" to "40"),
+            )
         )
         UndoJournal.record(
-            UndoJournal.Entry(toolName = "setBrightness", description = "second") {
-                second++
-                ActionResult.Success("second restored")
-            }
+            UndoJournal.Entry(
+                toolName = "setBrightness",
+                description = "second",
+                restoreTool = "setBrightness",
+                restoreArgs = mapOf("level" to "80"),
+            )
         )
 
         val result = UndoJournal.undoLast()
         assertTrue(result is ActionResult.Success)
-        assertEquals(0, first)
-        assertEquals(1, second)
+        assertEquals(listOf("setBrightness" to mapOf("level" to "80")), calls)
         assertEquals(1, UndoJournal.pendingCount())
+
+        UndoJournal.undoLast()
+        assertEquals(2, calls.size)
+        assertEquals("setVolume", calls[1].first)
+    }
+
+    @Test
+    fun `undoLast fails gracefully when no restore handler`() = runTest {
+        UndoJournal.restoreHandler = null
+        UndoJournal.record(
+            UndoJournal.Entry(
+                toolName = "setBrightness",
+                description = "orphaned",
+                restoreTool = "setBrightness",
+                restoreArgs = mapOf("level" to "80"),
+            )
+        )
+
+        val result = UndoJournal.undoLast()
+        assertTrue(result is ActionResult.Failure)
     }
 }

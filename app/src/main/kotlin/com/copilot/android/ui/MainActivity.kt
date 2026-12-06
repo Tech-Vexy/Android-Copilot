@@ -78,7 +78,14 @@ class MainActivity : ComponentActivity() {
                             WorkflowsMemoryScreen(onBack = { navController.popBackStack() })
                         }
                         composable("settings") {
-                            SettingsScreen(onBack = { navController.popBackStack() })
+                            SettingsScreen(
+                                onBack = { navController.popBackStack() },
+                                onReplayOnboarding = {
+                                    navController.navigate("onboarding") {
+                                        popUpTo("settings") { inclusive = true }
+                                    }
+                                },
+                            )
                         }
                         composable("debug") {
                             DebugScreen(onBack = { navController.popBackStack() })

@@ -1,6 +1,10 @@
 package com.copilot.android.ui.settings
 
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
 import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -24,6 +28,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.copilot.android.core.security.SensitiveAppGuard
 import com.copilot.android.core.shizuku.ShizukuManager
 import com.copilot.android.service.CopilotAccessibilityService
+import com.copilot.android.service.CopilotDeviceAdminReceiver
 import com.copilot.android.service.CopilotNotificationListenerService
 import com.copilot.android.service.CopilotVoiceInteractionService
 import com.copilot.android.voice.WakeWordDetector
@@ -33,19 +38,23 @@ import com.copilot.android.ui.theme.glassBackground
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit,
+    onReplayOnboarding: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val wakeWordEnabled by viewModel.wakeWordEnabled.collectAsState(initial = false)
+    val liveVoiceEnabled by viewModel.liveVoiceEnabled.collectAsState(initial = false)
     val ttsEnabled by viewModel.ttsEnabled.collectAsState(initial = true)
     val ttsAuto by viewModel.ttsAuto.collectAsState(initial = true)
     val ttsVoiceId by viewModel.ttsVoiceId.collectAsState(initial = "")
+    val speechLanguage by viewModel.speechLanguage.collectAsState(initial = "")
     val phononVoices by viewModel.phononVoices.collectAsState()
     val overlayLocked by viewModel.overlayLocked.collectAsState(initial = false)
     val idleTimeoutSec by viewModel.overlayIdleTimeoutSec.collectAsState(initial = 30)
     val theme by viewModel.theme.collectAsState(initial = "system")
     val protectedPackages by viewModel.protectedPackages.collectAsState(initial = emptySet())
+    val pausedPackages by viewModel.pausedPackages.collectAsState(initial = emptySet())
     val shizukuState by viewModel.shizukuState.collectAsState()
 
     var isAccessibilityGranted by remember { mutableStateOf(CopilotAccessibilityService.isConnected) }
@@ -54,9 +63,14 @@ fun SettingsScreen(
     }
     var isOverlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var isAssistantDefault by remember { mutableStateOf(isCopilotAssistant(context)) }
+    var adminStatus by remember { mutableStateOf(deviceAdminStatus(context)) }
+    var confirmClearHistory by remember { mutableStateOf(false) }
+    var isBatteryUnrestricted by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
 
     fun refreshAssistantState() {
         isAssistantDefault = isCopilotAssistant(context)
+        adminStatus = deviceAdminStatus(context)
+        isBatteryUnrestricted = isIgnoringBatteryOptimizations(context)
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -144,6 +158,30 @@ fun SettingsScreen(
                     }
                 )
             }
+            item {
+                DeviceAdminRow(
+                    status = adminStatus,
+                    onEnable = {
+                        context.startActivity(deviceAdminActivationIntent(context))
+                    },
+                )
+            }
+            item {
+                BatteryOptimizationRow(
+                    isUnrestricted = isBatteryUnrestricted,
+                    onFix = {
+                        // Direct exemption request first; fall back to the
+                        // battery-optimization settings list if it can't resolve.
+                        val direct = Intent(
+                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            Uri.parse("package:${context.packageName}"),
+                        )
+                        val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                        runCatching { context.startActivity(direct) }
+                            .onFailure { context.startActivity(fallback) }
+                    },
+                )
+            }
 
             // ---- Voice ----
             item { SettingsSectionHeader("Voice") }
@@ -159,6 +197,16 @@ fun SettingsScreen(
                     checked = wakeWordEnabled && viewModel.wakeWordAvailable,
                     onToggle = viewModel::setWakeWordEnabled,
                     enabled = viewModel.wakeWordAvailable,
+                )
+            }
+            item {
+                SwitchSettingRow(
+                    icon = Icons.Outlined.GraphicEq,
+                    title = "Live Voice (Gemini)",
+                    subtitle = "Realtime voice conversation via the Gemini Live API. " +
+                        "Replaces on-device speech recognition and TTS when the mic is used.",
+                    checked = liveVoiceEnabled,
+                    onToggle = viewModel::setLiveVoiceEnabled,
                 )
             }
             item {
@@ -217,6 +265,40 @@ fun SettingsScreen(
                                 },
                                 onClick = {
                                     viewModel.setTtsVoiceId(voice.voiceId)
+                                    expanded = false
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            item {
+                var expanded by remember { mutableStateOf(false) }
+                Box {
+                    ListItem(
+                        headlineContent = { Text("Speech Language") },
+                        supportingContent = {
+                            Text(
+                                SPEECH_LANGUAGES.firstOrNull { it.first == speechLanguage }?.second
+                                    ?: "System default",
+                            )
+                        },
+                        leadingContent = { Icon(Icons.Outlined.Language, null) },
+                        modifier = Modifier.clickable { expanded = true },
+                    )
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        DropdownMenuItem(
+                            text = { Text("System default") },
+                            onClick = {
+                                viewModel.setSpeechLanguage("")
+                                expanded = false
+                            },
+                        )
+                        SPEECH_LANGUAGES.forEach { (tag, label) ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                onClick = {
+                                    viewModel.setSpeechLanguage(tag)
                                     expanded = false
                                 },
                             )
@@ -344,6 +426,16 @@ fun SettingsScreen(
                     onRemove = viewModel::removeProtectedPackage,
                 )
             }
+            item {
+                ChatHistoryItem(onClear = { confirmClearHistory = true })
+            }
+            item {
+                PausedAppsSection(
+                    packages = pausedPackages,
+                    onAdd = viewModel::addPausedPackage,
+                    onRemove = viewModel::removePausedPackage,
+                )
+            }
 
             // ---- About ----
             item { SettingsSectionHeader("About") }
@@ -354,9 +446,63 @@ fun SettingsScreen(
                     leadingContent = { Icon(Icons.Outlined.Info, null) },
                 )
             }
+            item {
+                ListItem(
+                    headlineContent = { Text("Replay setup") },
+                    supportingContent = { Text("Re-run the onboarding permission walkthrough") },
+                    leadingContent = { Icon(Icons.Outlined.Assistant, null) },
+                    trailingContent = {
+                        TextButton(onClick = {
+                            viewModel.replayOnboarding()
+                            onReplayOnboarding()
+                        }) {
+                            Text("Start")
+                        }
+                    },
+                )
+            }
         }
         }
     }
+
+    if (confirmClearHistory) {
+        AlertDialog(
+            onDismissRequest = { confirmClearHistory = false },
+            title = { Text("Clear chat history?") },
+            text = {
+                Text("Permanently deletes every saved Copilot conversation. This cannot be undone.")
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearHistory = false }) {
+                    Text("Cancel")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.clearChatHistory()
+                    confirmClearHistory = false
+                }) {
+                    Text("Clear", color = MaterialTheme.colorScheme.error)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ChatHistoryItem(onClear: () -> Unit) {
+    ListItem(
+        headlineContent = { Text("Clear chat history") },
+        supportingContent = {
+            Text("Permanently delete all saved conversations")
+        },
+        leadingContent = { Icon(Icons.Outlined.DeleteSweep, contentDescription = null) },
+        trailingContent = {
+            TextButton(onClick = onClear) {
+                Text("Clear", color = MaterialTheme.colorScheme.error)
+            }
+        },
+    )
 }
 
 @Composable
@@ -455,6 +601,92 @@ private fun PrivacyShieldSection(
 }
 
 @Composable
+private fun PausedAppsSection(
+    packages: Set<String>,
+    onAdd: (String) -> Unit,
+    onRemove: (String) -> Unit,
+) {
+    var showAddDialog by remember { mutableStateOf(false) }
+    var packageInput by remember { mutableStateOf("") }
+
+    Column {
+        ListItem(
+            headlineContent = { Text("Pause Copilot in apps") },
+            supportingContent = {
+                Text("Copilot ignores voice and text input while these apps are open")
+            },
+            leadingContent = { Icon(Icons.Outlined.PauseCircleOutline, contentDescription = null) },
+        )
+
+        if (packages.isEmpty()) {
+            Text(
+                text = "No apps paused.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        } else {
+            packages.sorted().forEach { packageName ->
+                ListItem(
+                    headlineContent = { Text(packageName) },
+                    supportingContent = { Text("Copilot stays silent while this app is open") },
+                    leadingContent = { Icon(Icons.Outlined.PauseCircleOutline, contentDescription = null) },
+                    trailingContent = {
+                        IconButton(onClick = { onRemove(packageName) }) {
+                            Icon(Icons.Outlined.Delete, contentDescription = "Remove pause")
+                        }
+                    },
+                )
+            }
+        }
+
+        TextButton(
+            onClick = {
+                packageInput = ""
+                showAddDialog = true
+            },
+            modifier = Modifier.padding(start = 8.dp),
+        ) {
+            Text("Pause an app")
+        }
+    }
+
+    if (showAddDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddDialog = false },
+            title = { Text("Pause Copilot in app") },
+            text = {
+                OutlinedTextField(
+                    value = packageInput,
+                    onValueChange = { packageInput = it },
+                    label = { Text("Package name") },
+                    supportingText = { Text("Example: com.example.bank") },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (packageInput.isNotBlank()) {
+                            onAdd(packageInput)
+                            showAddDialog = false
+                        }
+                    },
+                    enabled = packageInput.isNotBlank(),
+                ) {
+                    Text("Add")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+}
+
+@Composable
 private fun SettingsSectionHeader(title: String) {
     Text(
         text = title,
@@ -512,6 +744,121 @@ private fun SwitchSettingRow(
         modifier = Modifier.clickable(enabled = enabled) { onToggle(!checked) },
     )
 }
+
+@Composable
+private fun DeviceAdminRow(status: String, onEnable: () -> Unit) {
+    val enabled = status != "not enabled"
+    ListItem(
+        headlineContent = { Text("Device Administrator") },
+        supportingContent = {
+            Text(
+                when (status) {
+                    "device owner" -> "Device owner — lock, reboot and wipe available"
+                    "profile owner" -> "Profile owner — lock, reboot and profile wipe available"
+                    "device admin" -> "Active — screen lock available (reboot/shutdown need owner or Shizuku)"
+                    else -> "Not enabled — tap to grant screen lock and power controls"
+                },
+            )
+        },
+        leadingContent = { Icon(Icons.Outlined.AdminPanelSettings, null) },
+        trailingContent = {
+            if (enabled) {
+                Icon(
+                    Icons.Outlined.CheckCircle,
+                    contentDescription = "Enabled",
+                    tint = MaterialTheme.colorScheme.tertiary,
+                )
+            } else {
+                TextButton(onClick = onEnable) { Text("Enable") }
+            }
+        },
+        modifier = Modifier.clickable(enabled = !enabled, onClick = onEnable),
+    )
+}
+
+/** Returns "device owner" | "profile owner" | "device admin" | "not enabled". */
+private fun deviceAdminStatus(context: android.content.Context): String {
+    val dpm = context.getSystemService(DevicePolicyManager::class.java)
+        ?: return "not enabled"
+    val admin = ComponentName(context, CopilotDeviceAdminReceiver::class.java)
+    return when {
+        dpm.isDeviceOwnerApp(context.packageName) -> "device owner"
+        dpm.isProfileOwnerApp(context.packageName) -> "profile owner"
+        dpm.isAdminActive(admin) -> "device admin"
+        else -> "not enabled"
+    }
+}
+
+private fun deviceAdminActivationIntent(context: android.content.Context): Intent =
+    Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+        putExtra(
+            DevicePolicyManager.EXTRA_DEVICE_ADMIN,
+            ComponentName(context, CopilotDeviceAdminReceiver::class.java),
+        )
+        putExtra(
+            DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+            "Android Copilot uses device admin rights to lock the screen and, " +
+                "when provisioned as device owner, reboot or wipe the device.",
+        )
+    }
+
+@Composable
+private fun BatteryOptimizationRow(isUnrestricted: Boolean, onFix: () -> Unit) {
+    val enabled = isUnrestricted
+    ListItem(
+        headlineContent = { Text("Battery optimization") },
+        supportingContent = {
+            Text(
+                if (enabled) {
+                    "Exempt — Copilot can keep the assistant and wake word alive"
+                } else {
+                    "Not exempt — OEMs may kill Copilot in the background"
+                },
+            )
+        },
+        leadingContent = { Icon(Icons.Outlined.BatteryChargingFull, null) },
+        trailingContent = {
+            if (enabled) {
+                Icon(
+                    Icons.Outlined.CheckCircle,
+                    contentDescription = "Exempt",
+                    tint = MaterialTheme.colorScheme.tertiary,
+                )
+            } else {
+                TextButton(onClick = onFix) { Text("Exempt") }
+            }
+        },
+        modifier = Modifier.clickable(enabled = !enabled, onClick = onFix),
+    )
+}
+
+private fun isIgnoringBatteryOptimizations(context: android.content.Context): Boolean {
+    val power = context.getSystemService(PowerManager::class.java) ?: return true
+    return power.isIgnoringBatteryOptimizations(context.packageName)
+}
+
+private val SPEECH_LANGUAGES = listOf(
+    "en-US" to "English (US)",
+    "en-GB" to "English (UK)",
+    "es-ES" to "Spanish",
+    "fr-FR" to "French",
+    "de-DE" to "German",
+    "it-IT" to "Italian",
+    "pt-BR" to "Portuguese (Brazil)",
+    "nl-NL" to "Dutch",
+    "pl-PL" to "Polish",
+    "ru-RU" to "Russian",
+    "uk-UA" to "Ukrainian",
+    "tr-TR" to "Turkish",
+    "ar-SA" to "Arabic",
+    "hi-IN" to "Hindi",
+    "ja-JP" to "Japanese",
+    "ko-KR" to "Korean",
+    "zh-CN" to "Chinese (Simplified)",
+    "id-ID" to "Indonesian",
+    "vi-VN" to "Vietnamese",
+    "th-TH" to "Thai",
+)
 
 private fun isCopilotAssistant(context: android.content.Context): Boolean {
     // The active assistant's VoiceInteractionService component is published in

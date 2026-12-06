@@ -3,11 +3,10 @@
 package com.copilot.android.core.inference
 
 import android.graphics.Bitmap
+import com.copilot.android.BuildConfig
 import com.copilot.android.core.InferenceSource
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
-import com.google.firebase.ai.InferenceMode
-import com.google.firebase.ai.OnDeviceConfig
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.FunctionCallPart
@@ -28,16 +27,14 @@ import javax.inject.Singleton
 /**
  * Hybrid inference implementation using Firebase AI Logic.
  *
- * Streamed chat uses Gemini 3.8 Flash with tool support for low-latency replies.
- * One-shot and grounded requests use Gemini 3.8 Flash; screen interaction uses
- * Gemini 4 Hydrogen through the app's prompt-driven accessibility action flow.
+ * All requests use Gemini 4 Hydrogen. Screen interaction uses the app's
+ * prompt-driven accessibility action flow.
  *
  * This does not enable a separate Gemini Live session or Firebase's native
  * Computer Use tool.
  *
- * One-shot generation prefers on-device inference, while regular streaming
- * chat uses the cloud Flash model to avoid slow first-token latency. Each
- * response reports its backend via `inferenceSource`.
+ * Requests use the cloud model, and each response reports its backend via
+ * `inferenceSource`.
  */
 @Singleton
 class HybridInferenceEngine @Inject constructor() : InferenceEngine {
@@ -46,37 +43,32 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
         Firebase.ai(backend = GenerativeBackend.agentPlatform())
     }
 
-    /** Structured device-action tools exposed to the chat and computer-use models. */
+    /** Structured device-action tools exposed to streamed requests. */
     private val agentTool = Tool.functionDeclarations(AgentToolDeclarations.declarations)
 
+    /**
+     * Shared streamed model keeps Firebase AI Logic's underlying HTTP client
+     * and connection pool warm across chat, device actions, and screenshots.
+     */
     private val chatModel by lazy {
         firebaseAI.generativeModel(
-            modelName = FAST_MODEL_NAME,
+            modelName = BuildConfig.GEMINI_MODEL,
             tools = listOf(agentTool),
         )
     }
 
     private val fastModel by lazy {
         firebaseAI.generativeModel(
-            modelName = FAST_MODEL_NAME,
-            onDeviceConfig = OnDeviceConfig(InferenceMode.PREFER_ON_DEVICE),
-        )
-    }
-
-    private val computerUseModel by lazy {
-        firebaseAI.generativeModel(
-            modelName = COMPUTER_USE_MODEL_NAME,
-            tools = listOf(agentTool),
+            modelName = BuildConfig.GEMINI_MODEL,
         )
     }
 
     /**
-     * Cloud-only model with grounding tools. On-device Gemini Nano cannot
-     * ground against the live web, so search/URL tasks always run here.
+     * Gemini 4 Hydrogen with grounding tools for search and URL tasks.
      */
     private val groundedModel by lazy {
         firebaseAI.generativeModel(
-            modelName = FAST_MODEL_NAME,
+            modelName = BuildConfig.GEMINI_MODEL,
             tools = listOf(Tool.googleSearch(), Tool.urlContext()),
         )
     }
@@ -105,7 +97,7 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
     override fun streamComputerUseText(
         systemPrompt: String,
         userPrompt: String,
-    ): Flow<InferenceResult> = streamModel(computerUseModel, systemPrompt, userPrompt)
+    ): Flow<InferenceResult> = streamModel(chatModel, systemPrompt, userPrompt)
 
     private fun streamModel(
         model: GenerativeModel,
@@ -148,7 +140,7 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
                 "user",
                 listOf(ImagePart(image), TextPart(prompt)),
             )
-            computerUseModel.generateContent(content).text
+            chatModel.generateContent(content).text
         } catch (e: Exception) {
             Timber.w(e, "Image description failed")
             null
@@ -205,10 +197,7 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
     }
 
     private companion object {
-        const val FAST_MODEL_NAME = "gemini-3.8-flash"
-        const val COMPUTER_USE_MODEL_NAME = "gemini-4-hydrogen"
-
-        /** Whole-stream timeout — covers slow on-device first tokens and stalls. */
+        /** Whole-stream timeout — covers slow first tokens and stalls. */
         const val STREAM_TIMEOUT_MS = 90_000L
     }
 

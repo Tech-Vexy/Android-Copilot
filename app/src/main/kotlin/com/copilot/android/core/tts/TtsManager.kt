@@ -67,6 +67,20 @@ class TtsManager @Inject constructor(
                 if (id.isNotBlank()) phononTts.voiceId = id
             }
         }
+        scope.launch {
+            preferences.speechLanguage.collect { tag ->
+                val locale = tag.takeIf { it.isNotBlank() }
+                    ?.let { runCatching { Locale.forLanguageTag(it) }.getOrNull() }
+                    ?.takeIf { it.language.isNotBlank() }
+                    ?: Locale.getDefault()
+                val result = tts?.setLanguage(locale)
+                if (result == TextToSpeech.LANG_MISSING_DATA ||
+                    result == TextToSpeech.LANG_NOT_SUPPORTED
+                ) {
+                    Timber.w("TTS language not supported: %s", locale.toLanguageTag())
+                }
+            }
+        }
         tts = TextToSpeech(context) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 val langResult = tts?.setLanguage(Locale.getDefault())

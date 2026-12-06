@@ -2,8 +2,10 @@ package com.copilot.android.agent.device
 
 import com.copilot.android.agent.content.ContentAgent
 import com.copilot.android.core.ChoiceOption
+import com.copilot.android.core.admin.DeviceAdminManager
 import com.copilot.android.core.Contact
 import com.copilot.android.core.RiskTier
+import com.copilot.android.data.db.AuditLogWriter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -29,12 +31,46 @@ class DeviceActionExecutor @Inject constructor(
     private val deviceInfoTools: DeviceInfoTools? = null,
     private val toolTelemetry: ToolTelemetry? = null,
     private val shellTools: ShellTools? = null,
+    private val deviceAdminManager: DeviceAdminManager? = null,
+    private val auditLog: AuditLogWriter? = null,
 ) {
     constructor(
         systemSettingsTools: SystemSettingsTools,
         contactsTools: ContactsCallsSmsTools,
         mediaNotificationTools: MediaNotificationTools,
     ) : this(systemSettingsTools, contactsTools, mediaNotificationTools, null)
+
+    init {
+        // UndoJournal stores replayable (tool, args) specs — including ones
+        // rehydrated after process death — so it needs a live dispatcher back
+        // into the concrete tool implementations.
+        UndoJournal.restoreHandler = { tool, args -> restoreUndoSpec(tool, args) }
+    }
+
+    private suspend fun restoreUndoSpec(tool: String, args: Map<String, String>): ActionResult =
+        when (tool) {
+            "setBrightness" -> systemSettingsTools.setBrightness(
+                args["level"]?.toIntOrNull() ?: 50,
+                recordUndo = false,
+            )
+            "setRingerMode" -> {
+                val mode = args["mode"]?.let { raw ->
+                    enumValues<RingerModeArg>().firstOrNull { it.name.equals(raw, true) }
+                } ?: return ActionResult.Failure("Unknown ringer mode '${args["mode"]}'")
+                systemSettingsTools.setRingerMode(mode, recordUndo = false)
+            }
+            "setVolume" -> {
+                val stream = args["stream"]?.let { raw ->
+                    enumValues<AudioStreamArg>().firstOrNull { it.name.equals(raw, true) }
+                } ?: AudioStreamArg.MUSIC
+                systemSettingsTools.setVolume(
+                    args["level"]?.toIntOrNull() ?: 50,
+                    stream,
+                    recordUndo = false,
+                )
+            }
+            else -> ActionResult.Failure("No restore path for '$tool'")
+        }
 
     /**
      * Executes [toolName] with stringly-typed [args].
@@ -55,6 +91,16 @@ class DeviceActionExecutor @Inject constructor(
             canonical,
             success = result is ActionResult.Success,
             durationMs = System.currentTimeMillis() - start,
+        )
+        auditLog?.record(
+            toolName = canonical,
+            args = args,
+            success = result is ActionResult.Success,
+            resultSummary = when (result) {
+                is ActionResult.Success -> result.message
+                is ActionResult.Failure -> result.message
+            },
+            riskTier = riskFor(canonical),
         )
         // Post-action verification: read back state for tools that support it
         // and surface the outcome to the model so it can react to drift.
@@ -206,6 +252,12 @@ class DeviceActionExecutor @Inject constructor(
         "setWifi" -> systemSettingsTools.setWifi(args.bool("enabled"))
         "setBluetooth" -> systemSettingsTools.setBluetooth(args.bool("enabled"))
         "setBrightness" -> systemSettingsTools.setBrightness(args.int("level", 50))
+        "turnScreenOn" ->
+            shellTools?.turnScreenOn()
+                ?: ActionResult.Failure("Shizuku tools are not available")
+        "turnScreenOff" ->
+            shellTools?.turnScreenOff()
+                ?: ActionResult.Failure("Shizuku tools are not available")
         "setDoNotDisturb" -> systemSettingsTools.setDoNotDisturb(args.bool("enabled"))
         "setAirplaneMode" -> systemSettingsTools.setAirplaneMode(args.bool("enabled"))
         "setRingerMode" -> systemSettingsTools.setRingerMode(args.enum("mode", RingerModeArg.NORMAL))
@@ -229,6 +281,13 @@ class DeviceActionExecutor @Inject constructor(
             ?: ActionResult.Failure("Missing required arg: packageName")
         "startCopilotService" -> systemSettingsTools.setCopilotServiceRunning(true)
         "stopCopilotService" -> systemSettingsTools.setCopilotServiceRunning(false)
+
+        // Device admin / power control
+        "getDeviceAdminStatus" -> deviceAdmin(DeviceAdminManager::statusReport)
+        "lockScreen" -> deviceAdmin(DeviceAdminManager::lockScreen)
+        "rebootDevice" -> deviceAdmin(DeviceAdminManager::reboot)
+        "shutdownDevice" -> deviceAdmin(DeviceAdminManager::shutdown)
+        "wipeDevice" -> deviceAdmin(DeviceAdminManager::wipeData)
         "findApp" -> {
             val query = args["query"] ?: return ActionResult.Failure("Missing required arg: query")
             val apps = systemSettingsTools.findAppByName(query)
@@ -296,7 +355,15 @@ class DeviceActionExecutor @Inject constructor(
             val list = mediaNotificationTools.readNotifications()
             if (list.isEmpty()) ActionResult.Success("No notifications")
             else ActionResult.Success(
-                list.take(10).joinToString("; ") { "[${it.appLabel}] ${it.title}: ${it.content}" }
+                list.take(10).joinToString("; ") { n ->
+                    buildString {
+                        append("[${n.appLabel}] ${n.title}: ${n.content}")
+                        if (n.actionLabels.isNotEmpty()) {
+                            append(" (actions: ${n.actionLabels.joinToString("/")})")
+                        }
+                        if (n.hasRemoteInput) append(" (inline reply)")
+                    }
+                },
             )
         }
         "dismissNotification" -> {
@@ -307,6 +374,12 @@ class DeviceActionExecutor @Inject constructor(
             val key = args["key"] ?: return ActionResult.Failure("Missing required arg: key")
             val reply = args["reply"] ?: return ActionResult.Failure("Missing required arg: reply")
             mediaNotificationTools.replyToNotification(key, reply)
+        }
+        "triggerNotificationAction" -> {
+            val key = args["key"] ?: return ActionResult.Failure("Missing required arg: key")
+            val label = args["action"] ?: args["actionLabel"]
+                ?: return ActionResult.Failure("Missing required arg: action")
+            mediaNotificationTools.triggerNotificationAction(key, label)
         }
         "undoLast" -> UndoJournal.undoLast()
 
@@ -446,6 +519,10 @@ class DeviceActionExecutor @Inject constructor(
         deviceInfoTools?.let(block)
             ?: ActionResult.Failure("Device info tools are not available")
 
+    private fun deviceAdmin(block: (DeviceAdminManager) -> ActionResult): ActionResult =
+        deviceAdminManager?.let(block)
+            ?: ActionResult.Failure("Device admin tools are not available")
+
     private fun String.looksLikePhoneNumber(): Boolean =
         isNotEmpty() && none { it.isLetter() } && any { it.isDigit() }
 
@@ -485,6 +562,9 @@ class DeviceActionExecutor @Inject constructor(
             put("readNotifications", RiskTier.SAFE)
             put("dismissNotification", RiskTier.SAFE)
             put("replyToNotification", RiskTier.IRREVERSIBLE)
+            put("triggerNotificationAction", RiskTier.IRREVERSIBLE)
+            put("turnScreenOn", RiskTier.SAFE)
+            put("turnScreenOff", RiskTier.CONFIRM)
             put("getAvailableSims", RiskTier.SAFE)
             put("shizukuStatus", RiskTier.SAFE)
             put("deepDiagnostics", RiskTier.SAFE)
@@ -500,6 +580,11 @@ class DeviceActionExecutor @Inject constructor(
             put("getAppStandbyBucket", RiskTier.SAFE)
             put("setAppStandbyBucket", RiskTier.CONFIRM)
             put("undoLast", RiskTier.SAFE)
+            put("getDeviceAdminStatus", RiskTier.SAFE)
+            put("lockScreen", RiskTier.CONFIRM)
+            put("rebootDevice", RiskTier.IRREVERSIBLE)
+            put("shutdownDevice", RiskTier.IRREVERSIBLE)
+            put("wipeDevice", RiskTier.IRREVERSIBLE)
             put("describeScreen", RiskTier.SAFE)
             put("inspectScreen", RiskTier.SAFE)
             put("proofreadText", RiskTier.SAFE)

@@ -8,7 +8,9 @@ import com.copilot.android.core.PendingAction
 import com.copilot.android.core.RiskTier
 import com.copilot.android.core.tts.TtsManager
 import com.copilot.android.data.prefs.CopilotPreferences
+import com.copilot.android.voice.LiveVoiceManager
 import com.copilot.android.voice.VoiceInputManager
+import com.copilot.android.voice.WakeWordDetector
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -38,10 +40,13 @@ class OverlayViewModelTest {
     private lateinit var pendingActionsFlow: MutableStateFlow<List<PendingAction>>
     private lateinit var transcriptFlow: MutableSharedFlow<String>
     private lateinit var listeningFlow: MutableStateFlow<Boolean>
+    private lateinit var wakeWordListeningFlow: MutableStateFlow<Boolean>
     private lateinit var speakingFlow: MutableStateFlow<Boolean>
     private lateinit var busyFlow: MutableStateFlow<Boolean>
     private lateinit var agentRunner: AgentRunner
     private lateinit var voiceInputManager: VoiceInputManager
+    private lateinit var liveVoiceManager: LiveVoiceManager
+    private lateinit var wakeWordDetector: WakeWordDetector
     private lateinit var ttsManager: TtsManager
     private lateinit var preferences: CopilotPreferences
     private lateinit var viewModel: OverlayViewModel
@@ -53,6 +58,7 @@ class OverlayViewModelTest {
         pendingActionsFlow = MutableStateFlow(emptyList())
         transcriptFlow = MutableSharedFlow(extraBufferCapacity = 4)
         listeningFlow = MutableStateFlow(false)
+        wakeWordListeningFlow = MutableStateFlow(false)
         speakingFlow = MutableStateFlow(false)
         busyFlow = MutableStateFlow(false)
 
@@ -64,17 +70,29 @@ class OverlayViewModelTest {
             every { transcript } returns transcriptFlow
             every { isListening } returns listeningFlow
         }
+        liveVoiceManager = mockk(relaxed = true) {
+            every { isActive } returns MutableStateFlow(false)
+            every { isModelSpeaking } returns MutableStateFlow(false)
+            every { inputTranscript } returns MutableStateFlow("")
+            every { agentEvents } returns MutableSharedFlow(extraBufferCapacity = 4)
+        }
+        wakeWordDetector = mockk {
+            every { isListening } returns wakeWordListeningFlow
+        }
         ttsManager = mockk(relaxed = true)
         every { ttsManager.isSpeaking } returns speakingFlow
         every { ttsManager.isBusy } returns busyFlow
         every { ttsManager.spokenWords } returns MutableSharedFlow(extraBufferCapacity = 4)
         preferences = mockk {
             every { overlayIdleTimeoutSec } returns flowOf(30)
+            every { isLiveVoiceEnabled } returns flowOf(false)
         }
 
         viewModel = OverlayViewModel(
             agentRunner = agentRunner,
             voiceInputManager = voiceInputManager,
+            liveVoiceManager = liveVoiceManager,
+            wakeWordDetector = wakeWordDetector,
             ttsManager = ttsManager,
             preferences = preferences,
         )
@@ -178,6 +196,20 @@ class OverlayViewModelTest {
 
         verify { ttsManager.stop() }
         verify { voiceInputManager.startListening() }
+    }
+
+    @Test
+    fun `wake word activity is reflected without changing the tap to speak behavior`() = runTest {
+        wakeWordListeningFlow.value = true
+
+        assertTrue(viewModel.isListening.value)
+        assertTrue(viewModel.isWakeWordListening.value)
+        assertFalse(viewModel.isVoiceCaptureListening.value)
+
+        viewModel.toggleMic()
+
+        verify { voiceInputManager.startListening() }
+        verify(exactly = 0) { voiceInputManager.stopListening() }
     }
 
     @Test

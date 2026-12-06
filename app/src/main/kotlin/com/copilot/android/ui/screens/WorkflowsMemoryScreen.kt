@@ -11,6 +11,7 @@ import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Route
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -37,6 +38,7 @@ fun WorkflowsMemoryScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var workflowToRun by remember { mutableStateOf<WorkflowEntity?>(null) }
     var workflowToDelete by remember { mutableStateOf<WorkflowEntity?>(null) }
+    var workflowToSchedule by remember { mutableStateOf<WorkflowEntity?>(null) }
     var memoryToDelete by remember { mutableStateOf<MemoryEntity?>(null) }
     var confirmClearMemories by remember { mutableStateOf(false) }
 
@@ -104,6 +106,7 @@ fun WorkflowsMemoryScreen(
                     isRunning = isRunning,
                     onRun = { workflowToRun = it },
                     onDelete = { workflowToDelete = it },
+                    onSchedule = { workflowToSchedule = it },
                 )
             } else {
                 MemoriesTab(
@@ -136,6 +139,17 @@ fun WorkflowsMemoryScreen(
                     Text("Cancel")
                 }
             },
+        )
+    }
+
+    workflowToSchedule?.let { entity ->
+        ScheduleWorkflowDialog(
+            workflow = entity,
+            onConfirm = { time ->
+                viewModel.setWorkflowSchedule(entity, time)
+                workflowToSchedule = null
+            },
+            onDismiss = { workflowToSchedule = null },
         )
     }
 
@@ -197,6 +211,7 @@ private fun WorkflowsTab(
     isRunning: Boolean,
     onRun: (WorkflowEntity) -> Unit,
     onDelete: (WorkflowEntity) -> Unit,
+    onSchedule: (WorkflowEntity) -> Unit,
 ) {
     if (workflows.isEmpty()) {
         EmptyState(
@@ -226,12 +241,29 @@ private fun WorkflowsTab(
                     ) {
                         Text(workflow.name, style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = "Trigger: \"${workflow.triggerPhrase}\" • Runs: ${workflow.runCount}",
+                            text = buildString {
+                                append("Trigger: \"${workflow.triggerPhrase}\" • Runs: ${workflow.runCount}")
+                                workflow.scheduleTime?.let { append(" • Daily at $it") }
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
                         )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { onSchedule(workflow) },
+                            enabled = !isRunning,
+                        ) {
+                            Icon(
+                                Icons.Outlined.Schedule,
+                                contentDescription = "Schedule workflow",
+                                tint = if (workflow.scheduleTime != null) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    LocalContentColor.current
+                                },
+                            )
+                        }
                         IconButton(
                             onClick = { onRun(workflow) },
                             enabled = !isRunning,
@@ -298,6 +330,58 @@ private fun MemoriesTab(
             }
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ScheduleWorkflowDialog(
+    workflow: WorkflowEntity,
+    onConfirm: (String?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val existing = workflow.scheduleTime
+    val initialHour = existing?.substringBefore(':')?.toIntOrNull() ?: 8
+    val initialMinute = existing?.substringAfter(':', "")?.toIntOrNull() ?: 0
+    val timePickerState = rememberTimePickerState(
+        initialHour = initialHour,
+        initialMinute = initialMinute,
+        is24Hour = true,
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Schedule '${workflow.name}'") },
+        text = {
+            Column {
+                Text(
+                    text = "Runs automatically every day at the selected time.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                )
+                Spacer(Modifier.height(12.dp))
+                TimePicker(state = timePickerState)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onConfirm(String.format("%02d:%02d", timePickerState.hour, timePickerState.minute))
+            }) {
+                Text("Schedule")
+            }
+        },
+        dismissButton = {
+            Row {
+                if (existing != null) {
+                    TextButton(onClick = { onConfirm(null) }) {
+                        Text("Clear", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel")
+                }
+            }
+        },
+    )
 }
 
 @Composable

@@ -13,11 +13,20 @@ class RedactingDebugTree : Timber.DebugTree() {
     }
 }
 
-/** Release tree — logs to crash reporting only, always redacts PII. */
+/**
+ * Release tree — forwards logs and exceptions to Firebase Crashlytics with
+ * PII redaction. No-ops safely when Firebase isn't configured (e.g. local
+ * builds without google-services.json).
+ */
 class RedactingCrashTree : Timber.Tree() {
     override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
-        // In production, forward to Firebase Crashlytics or similar.
-        // For now, suppress all logs in release builds.
+        runCatching {
+            val crashlytics = com.google.firebase.crashlytics.FirebaseCrashlytics.getInstance()
+            crashlytics.log("${tag ?: "app"}: ${message.redactPii()}")
+            if (t != null && priority >= android.util.Log.ERROR) {
+                crashlytics.recordException(t)
+            }
+        }
     }
 }
 

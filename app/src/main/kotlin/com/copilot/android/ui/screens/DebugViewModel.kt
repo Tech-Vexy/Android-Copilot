@@ -3,6 +3,7 @@ package com.copilot.android.ui.screens
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.copilot.android.agent.device.ToolTelemetry
+import com.copilot.android.data.db.AuditLogDao
 import com.copilot.android.core.InferenceSource
 import com.copilot.android.core.inference.InferenceEngine
 import com.copilot.android.core.inference.InferenceResult
@@ -20,6 +21,7 @@ import javax.inject.Inject
 class DebugViewModel @Inject constructor(
     private val inferenceEngine: InferenceEngine,
     toolTelemetry: ToolTelemetry,
+    private val auditLogDao: AuditLogDao,
 ) : ViewModel() {
     private val _results = MutableStateFlow<List<String>>(emptyList())
     val results: StateFlow<List<String>> = _results.asStateFlow()
@@ -29,6 +31,13 @@ class DebugViewModel @Inject constructor(
 
     private val _lastSource = MutableStateFlow<InferenceSource?>(null)
     val lastSource: StateFlow<InferenceSource?> = _lastSource.asStateFlow()
+
+    /** Recent device-action audit entries, newest first (max 50). */
+    val auditLog: StateFlow<List<com.copilot.android.data.db.AuditLogEntity>> =
+        auditLogDao.recent(50)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    fun clearAuditLog() = viewModelScope.launch { auditLogDao.clear() }
 
     /** Per-tool call stats, sorted by most recent use. Empty until tools run. */
     val toolStats: StateFlow<List<ToolTelemetry.ToolStat>> = toolTelemetry.stats

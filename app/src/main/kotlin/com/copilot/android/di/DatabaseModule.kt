@@ -1,6 +1,7 @@
 package com.copilot.android.di
 
 import android.content.Context
+import com.copilot.android.data.db.AuditLogDao
 import com.copilot.android.data.db.CopilotDatabase
 import com.copilot.android.data.db.MemoryDao
 import com.copilot.android.data.db.WorkflowDao
@@ -25,4 +26,7 @@ object DatabaseModule {
 
     @Provides
     fun provideMemoryDao(db: CopilotDatabase): MemoryDao = db.memoryDao()
+
+    @Provides
+    fun provideAuditLogDao(db: CopilotDatabase): AuditLogDao = db.auditLogDao()
 }

@@ -26,6 +26,7 @@ import javax.inject.Singleton
 class WorkflowAgent @Inject constructor(
     private val workflowDao: WorkflowDao,
     private val actionExecutor: DeviceActionExecutor,
+    private val workflowScheduler: WorkflowScheduler? = null,
 ) {
     // -----------------------------------------------------------------------
     // Step model
@@ -288,11 +289,29 @@ class WorkflowAgent @Inject constructor(
 
     suspend fun findWorkflowByName(name: String): WorkflowEntity? = workflowDao.findByName(name)
 
-    suspend fun deleteWorkflow(entity: WorkflowEntity) = workflowDao.delete(entity)
+    suspend fun deleteWorkflow(entity: WorkflowEntity) {
+        workflowScheduler?.cancel(entity.id)
+        workflowDao.delete(entity)
+    }
 
     suspend fun deleteWorkflowByName(name: String): Boolean {
         val entity = workflowDao.findByName(name) ?: return false
+        workflowScheduler?.cancel(entity.id)
         workflowDao.delete(entity)
+        return true
+    }
+
+    /**
+     * Sets or clears ([scheduleTime] null) the daily "HH:mm" run schedule for
+     * [entity], persisting it and (re)arming the WorkManager request.
+     */
+    suspend fun setSchedule(entity: WorkflowEntity, scheduleTime: String?): Boolean {
+        val normalized = scheduleTime?.trim()?.takeIf { it.matches(SCHEDULE_REGEX) }
+        if (scheduleTime != null && normalized == null) return false
+        val updated = entity.copy(scheduleTime = normalized)
+        workflowDao.update(updated)
+        if (normalized == null) workflowScheduler?.cancel(entity.id)
+        else workflowScheduler?.schedule(updated)
         return true
     }
 
@@ -306,6 +325,7 @@ class WorkflowAgent @Inject constructor(
     companion object {
         private const val STEP_DELAY_MS = 800L // brief pause between steps for UI settle
         private const val NEGATION_WINDOW = 3
+        val SCHEDULE_REGEX = Regex("""([01]\d|2[0-3]):[0-5]\d""")
         val NEGATION_CUES = setOf(
             "don't", "doesn't", "didn't", "never", "stop", "cancel",
             "without", "can't", "cannot", "won't", "isn't", "aren't",

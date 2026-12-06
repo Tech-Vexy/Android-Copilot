@@ -26,6 +26,11 @@ class SessionRepository @Inject constructor(
 ) {
     private val sessionsDir = File(context.filesDir, "sessions").also { it.mkdirs() }
 
+    /** Session ids are internally generated UUIDs; sanitize anyway so a
+     *  hostile value can never escape [sessionsDir]. */
+    private fun sessionFile(sessionId: String): File =
+        File(sessionsDir, "${sessionId.takeWhile { it.isLetterOrDigit() || it == '-' }}.json")
+
     suspend fun saveSession(sessionId: String, messages: List<ChatMessage>) = withContext(Dispatchers.IO) {
         try {
             val json = JSONArray()
@@ -37,7 +42,7 @@ class SessionRepository @Inject constructor(
                     put("timestamp", msg.timestamp)
                 })
             }
-            File(sessionsDir, "$sessionId.json").writeText(json.toString())
+            sessionFile(sessionId).writeText(json.toString())
             pruneOldSessions()
         } catch (e: Exception) {
             Timber.e(e, "Failed to save session %s", sessionId)
@@ -57,7 +62,7 @@ class SessionRepository @Inject constructor(
 
     suspend fun loadSession(sessionId: String): List<ChatMessage> = withContext(Dispatchers.IO) {
         try {
-            val file = File(sessionsDir, "$sessionId.json")
+            val file = sessionFile(sessionId)
             if (!file.exists()) return@withContext emptyList()
             val json = JSONArray(file.readText())
             (0 until json.length()).map { i ->
@@ -76,7 +81,12 @@ class SessionRepository @Inject constructor(
     }
 
     suspend fun deleteSession(sessionId: String) = withContext(Dispatchers.IO) {
-        File(sessionsDir, "$sessionId.json").delete()
+        sessionFile(sessionId).delete()
+    }
+
+    /** Deletes every persisted session file (privacy wipe). */
+    suspend fun deleteAllSessions() = withContext(Dispatchers.IO) {
+        sessionsDir.listFiles()?.forEach { it.delete() }
     }
 
     private companion object {

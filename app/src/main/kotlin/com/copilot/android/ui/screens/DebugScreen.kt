@@ -35,6 +35,8 @@ fun DebugScreen(
     val lastSource by viewModel.lastSource.collectAsState()
     val toolStats by viewModel.toolStats.collectAsState()
     var showToolStats by remember { mutableStateOf(false) }
+    val auditLog by viewModel.auditLog.collectAsState()
+    var showAuditLog by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
@@ -94,6 +96,52 @@ fun DebugScreen(
                                         "(${(stat.successRate * 100).toInt()}%)",
                                     style = MaterialTheme.typography.labelSmall,
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (auditLog.isNotEmpty() || showAuditLog) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { showAuditLog = !showAuditLog }) {
+                        Text(
+                            if (showAuditLog) "Hide action audit log (${auditLog.size})"
+                            else "Show action audit log (${auditLog.size})"
+                        )
+                    }
+                    if (showAuditLog && auditLog.isNotEmpty()) {
+                        TextButton(onClick = viewModel::clearAuditLog) {
+                            Text("Clear", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+                if (showAuditLog && auditLog.isNotEmpty()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        shape = MaterialTheme.shapes.medium,
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            auditLog.take(30).forEach { entry ->
+                                val time = java.text.SimpleDateFormat(
+                                    "HH:mm:ss", java.util.Locale.getDefault(),
+                                ).format(java.util.Date(entry.timestamp))
+                                val status = if (entry.success) "✓" else "✗"
+                                Text(
+                                    text = "$time $status ${entry.toolName} " +
+                                        "[${entry.riskTier}] ${entry.argsSummary}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                                if (entry.resultSummary.isNotBlank()) {
+                                    Text(
+                                        text = "    → ${entry.resultSummary.take(120)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                    )
+                                }
                             }
                         }
                     }

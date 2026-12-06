@@ -120,6 +120,16 @@ class AgentRunner @Inject constructor(
     // -----------------------------------------------------------------------
 
     /**
+     * Current session id for persistence. [sessionIdDeferred] only gates the
+     * one-time restore; after that the live [sessionId] property is the source
+     * of truth so [startNewSession] actually redirects saves to the new file.
+     */
+    private suspend fun currentSessionId(): String {
+        sessionIdDeferred.await()
+        return sessionId
+    }
+
+    /**
      * Send a user message and stream agent response events.
      * The caller (OverlayViewModel) collects this Flow to update the UI.
      *
@@ -129,7 +139,18 @@ class AgentRunner @Inject constructor(
      * resumes from the refreshed device state.
      */
     fun sendMessage(userText: String): Flow<AgentEvent> = flow {
-        val sid = sessionIdDeferred.await()
+        val sid = currentSessionId()
+
+        // Per-app pause: the user can silence Copilot entirely while a
+        // chosen app is foreground (e.g. banking, messaging).
+        val foregroundPkg = contextProvider.snapshot.value.foregroundApp?.packageName
+        if (foregroundPkg != null &&
+            foregroundPkg.lowercase() in preferences.pausedPackages.first()
+        ) {
+            Timber.i("Message ignored — Copilot paused in %s", foregroundPkg)
+            emit(AgentEvent.Token("Copilot is paused in this app."))
+            return@flow
+        }
 
         // Expire pending confirmations/choices older than the TTL.
         val now = System.currentTimeMillis()
@@ -183,6 +204,25 @@ class AgentRunner @Inject constructor(
         }
 
         try {
+            // --- Pending-choice shortcut: spoken answers resolve disambiguation.
+            // e.g. "which contact?" → user says "mom" → matches an option label.
+            if (pendingChoicesById.size == 1) {
+                val (choiceId, choice) = pendingChoicesById.entries.first()
+                val text = userText.trim()
+                val match = choice.options.firstOrNull { opt ->
+                    opt.label.equals(text, ignoreCase = true) ||
+                        opt.label.contains(text, ignoreCase = true) ||
+                        text.contains(opt.label, ignoreCase = true) ||
+                        (opt.detail.isNotBlank() && opt.detail.contains(text, ignoreCase = true))
+                }
+                if (match != null) {
+                    Timber.i("Resolved pending choice %s via text match: %s", choiceId, match.id)
+                    persistExchange(userText, "", sid, includeAgent = false)
+                    selectChoiceInner(choiceId, match.id) { emit(it) }
+                    return@flow
+                }
+            }
+
             // --- Workflow trigger match: auto-offer saved workflows ---------
             val triggerMatch = workflowAgent.matchTrigger(userText)
             if (triggerMatch != null) {
@@ -634,7 +674,10 @@ class AgentRunner @Inject constructor(
                     "No saved workflows"
                 } else {
                     "Saved workflows: " + workflows.take(8).joinToString("; ") {
-                        "${it.name} (trigger: ${it.triggerPhrase})"
+                        buildString {
+                            append("${it.name} (trigger: ${it.triggerPhrase})")
+                            it.scheduleTime?.let { t -> append(", daily at $t") }
+                        }
                     }
                 }
                 return ActionOutcome(AgentEvent.ToolCall(action.toolName, action.args), note)
@@ -688,7 +731,8 @@ class AgentRunner @Inject constructor(
     }
 
     private fun workflowRisk(toolName: String): RiskTier = when (toolName) {
-        "saveWorkflow", "runWorkflow", "deleteWorkflow", "stopWorkflowRecording" -> RiskTier.CONFIRM
+        "saveWorkflow", "runWorkflow", "deleteWorkflow", "stopWorkflowRecording",
+        "setWorkflowSchedule" -> RiskTier.CONFIRM
         else -> RiskTier.SAFE
     }
 
@@ -759,7 +803,7 @@ class AgentRunner @Inject constructor(
         }
         _pendingActions.value = pendingActionsMap.values.toList()
 
-        val sid = sessionIdDeferred.await()
+        val sid = currentSessionId()
         val resume = pendingResumes.remove(actionId)
         val beforeSnapshot = contextProvider.snapshot.value
         val result = executeConfirmedAction(action)
@@ -830,7 +874,7 @@ class AgentRunner @Inject constructor(
             return
         }
 
-        val sid = sessionIdDeferred.await()
+        val sid = currentSessionId()
         val action = ModelAction(context.toolName, resolvedArgs)
         val beforeSnapshot = contextProvider.snapshot.value
         val outcome = handleModelAction(action, context.resume)
@@ -868,6 +912,7 @@ class AgentRunner @Inject constructor(
         "runWorkflow" -> runWorkflowConfirmed(action.args["name"])
         "saveWorkflow" -> saveWorkflowConfirmed(action.args)
         "deleteWorkflow" -> deleteWorkflowConfirmed(action.args["name"])
+        "setWorkflowSchedule" -> setWorkflowScheduleConfirmed(action.args)
         "stopWorkflowRecording" -> stopWorkflowRecordingConfirmed(action.args["triggerPhrase"])
         else -> when (val result = executeTool(action.toolName, action.args)) {
             is ActionResult.Success -> {
@@ -942,6 +987,25 @@ class AgentRunner @Inject constructor(
         }
     }
 
+    private suspend fun setWorkflowScheduleConfirmed(args: Map<String, String>): ConfirmedResult {
+        val name = args["name"]?.takeIf { it.isNotBlank() }
+            ?: return ConfirmedResult(false, "Missing workflow name")
+        val entity = workflowAgent.findWorkflowByName(name)
+            ?: return ConfirmedResult(false, "Workflow '$name' not found")
+        val raw = args["time"]?.trim().orEmpty()
+        val cleared = raw.equals("none", true) || raw.equals("clear", true) || raw.isBlank()
+        val time = if (cleared) null else raw
+        return if (workflowAgent.setSchedule(entity, time)) {
+            ConfirmedResult(
+                true,
+                if (time == null) "Schedule cleared for '${entity.name}'"
+                else "'${entity.name}' will run daily at $time",
+            )
+        } else {
+            ConfirmedResult(false, "Invalid time '$raw' — use HH:mm (24h) or 'none'")
+        }
+    }
+
     private suspend fun deleteWorkflowConfirmed(name: String?): ConfirmedResult {
         if (name.isNullOrBlank()) return ConfirmedResult(false, "Missing workflow name")
         return if (workflowAgent.deleteWorkflowByName(name)) {
@@ -969,6 +1033,19 @@ class AgentRunner @Inject constructor(
         Timber.i("Started new Copilot session %s", newId)
     }
 
+    /**
+     * Wipes all persisted chat history and starts a fresh session.
+     * Privacy action — there is no undo.
+     */
+    fun clearHistory() {
+        startNewSession()
+        scope.launch {
+            runCatching { sessionRepository.deleteAllSessions() }
+                .onFailure { Timber.w(it, "Failed to delete session files") }
+        }
+        Timber.i("Chat history cleared")
+    }
+
     /** Called by the UI when the user rejects a pending action. */
     fun rejectAction(actionId: String) {
         val action = pendingActionsMap.remove(actionId) ?: run {
@@ -978,7 +1055,7 @@ class AgentRunner @Inject constructor(
         pendingResumes.remove(actionId)
         _pendingActions.value = pendingActionsMap.values.toList()
         scope.launch {
-            appendAgentMessageNow("❌ Cancelled: ${action.title}", sessionIdDeferred.await())
+            appendAgentMessageNow("❌ Cancelled: ${action.title}", currentSessionId())
         }
     }
 
@@ -1123,6 +1200,7 @@ class AgentRunner @Inject constructor(
             "saveWorkflow",
             "runWorkflow",
             "deleteWorkflow",
+            "setWorkflowSchedule",
             "startWorkflowRecording",
             "stopWorkflowRecording",
         )
@@ -1150,6 +1228,9 @@ Capabilities:
 - Search the web and read web pages (Google Search grounding)
 - Report device vitals: battery, storage, memory, network, date/time
 - Get the device's current location, copy text to clipboard
+- Lock the screen, and reboot/shutdown/wipe when device-admin or
+  device-owner privileges (or the Shizuku bridge) allow it — check
+  getDeviceAdminStatus first when unsure
 
 To perform a device action, call the matching function tool that is provided to
 you (preferred). Only if function calling is unavailable, emit a line in

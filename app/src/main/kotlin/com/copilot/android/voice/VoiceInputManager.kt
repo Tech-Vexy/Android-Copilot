@@ -11,6 +11,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.core.content.ContextCompat
+import com.copilot.android.data.prefs.CopilotPreferences
 import com.copilot.android.service.CopilotVoiceService
 import com.google.mlkit.genai.common.DownloadStatus
 import com.google.mlkit.genai.common.FeatureStatus
@@ -59,8 +60,31 @@ import javax.inject.Singleton
 @Singleton
 class VoiceInputManager @Inject constructor(
     @ApplicationContext private val context: Context,
+    private val preferences: CopilotPreferences,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    /** BCP-47 speech language override; "" means follow the system locale. */
+    @Volatile
+    private var speechLanguageTag = ""
+
+    init {
+        scope.launch {
+            preferences.speechLanguage.collect { tag ->
+                if (tag != speechLanguageTag) {
+                    speechLanguageTag = tag
+                    runCatching { mlKitClient?.close() }
+                    mlKitClient = null
+                }
+            }
+        }
+    }
+
+    private fun speechLocale(): Locale =
+        speechLanguageTag.takeIf { it.isNotBlank() }
+            ?.let { runCatching { Locale.forLanguageTag(it) }.getOrNull() }
+            ?.takeIf { it.language.isNotBlank() }
+            ?: Locale.getDefault()
 
     private val _isListening = MutableStateFlow(false)
     val isListening: StateFlow<Boolean> = _isListening.asStateFlow()
@@ -211,7 +235,7 @@ class VoiceInputManager @Inject constructor(
     private fun mlKitClient(): com.google.mlkit.genai.speechrecognition.SpeechRecognizer {
         return mlKitClient ?: SpeechRecognition.getClient(
             speechRecognizerOptions {
-                locale = Locale.getDefault()
+                locale = speechLocale()
                 preferredMode = SpeechRecognizerOptions.Mode.MODE_BASIC
             },
         ).also { mlKitClient = it }
@@ -388,6 +412,7 @@ class VoiceInputManager @Inject constructor(
 
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, speechLocale().toLanguageTag())
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }

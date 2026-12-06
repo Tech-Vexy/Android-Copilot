@@ -96,7 +96,8 @@ class SystemSettingsTools @Inject constructor(
                     UndoJournal.Entry(
                         toolName = "setBrightness",
                         description = "Restore brightness to $previous%",
-                        restore = { setBrightness(previous, recordUndo = false) },
+                        restoreTool = "setBrightness",
+                        restoreArgs = mapOf("level" to previous.toString()),
                     )
                 )
             }
@@ -167,7 +168,8 @@ class SystemSettingsTools @Inject constructor(
                     UndoJournal.Entry(
                         toolName = "setRingerMode",
                         description = "Restore ringer to ${previous.name.lowercase()}",
-                        restore = { setRingerMode(previous, recordUndo = false) },
+                        restoreTool = "setRingerMode",
+                        restoreArgs = mapOf("mode" to previous.name),
                     )
                 )
             }
@@ -197,7 +199,11 @@ class SystemSettingsTools @Inject constructor(
                     UndoJournal.Entry(
                         toolName = "setVolume",
                         description = "Restore ${stream.name.lowercase()} volume to $previous%",
-                        restore = { setVolume(previous, stream, recordUndo = false) },
+                        restoreTool = "setVolume",
+                        restoreArgs = mapOf(
+                            "level" to previous.toString(),
+                            "stream" to stream.name,
+                        ),
                     )
                 )
             }
@@ -327,6 +333,9 @@ class SystemSettingsTools @Inject constructor(
             ?: return ActionResult.Failure("Accessibility Service not connected — enable it in Android Settings")
         if (privacyShieldActive(service)) {
             return ActionResult.Failure("Privacy Shield is active — text input is blocked")
+        }
+        if (service.isPasswordFieldFocused()) {
+            return ActionResult.Failure("Refusing to type into a password field")
         }
         val typed = retryAccessibilityAction {
             AdvancedProtectionPolicy.automationUnavailableMessage(context) == null && service.typeText(text)

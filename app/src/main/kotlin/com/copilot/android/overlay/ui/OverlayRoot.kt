@@ -67,6 +67,8 @@ fun OverlayRoot(
     val pendingChoices by viewModel.pendingChoices.collectAsState()
     val planProgress by viewModel.planProgress.collectAsState()
     val isListening by viewModel.isListening.collectAsState()
+    val isVoiceCaptureListening by viewModel.isVoiceCaptureListening.collectAsState()
+    val isWakeWordListening by viewModel.isWakeWordListening.collectAsState()
     val isSpeaking by viewModel.isSpeaking.collectAsState()
     val isSending by viewModel.isSending.collectAsState()
     val errorMessage by viewModel.errorMessage.collectAsState()
@@ -109,6 +111,8 @@ fun OverlayRoot(
                 pendingChoices = pendingChoices,
                 planProgress = planProgress,
                 isListening = isListening,
+                isVoiceCaptureListening = isVoiceCaptureListening,
+                isWakeWordListening = isWakeWordListening,
                 isSending = isSending,
                 errorMessage = errorMessage,
                 canRetryError = errorRetryText != null,
@@ -131,6 +135,8 @@ fun OverlayRoot(
         if (!isExpanded) {
             CollapsedPill(
                 isListening = isListening,
+                isVoiceCaptureListening = isVoiceCaptureListening,
+                isWakeWordListening = isWakeWordListening,
                 isSpeaking = isSpeaking,
                 isSending = isSending,
                 pendingCount = pendingActions.size + pendingChoices.size,
@@ -144,6 +150,8 @@ fun OverlayRoot(
 @Composable
 private fun CollapsedPill(
     isListening: Boolean,
+    isVoiceCaptureListening: Boolean,
+    isWakeWordListening: Boolean,
     isSpeaking: Boolean,
     isSending: Boolean,
     pendingCount: Int,
@@ -169,7 +177,8 @@ private fun CollapsedPill(
             .size(56.dp)
             .semantics {
                 contentDescription = when {
-                    isListening -> "Stop voice command"
+                    isVoiceCaptureListening -> "Stop voice command"
+                    isWakeWordListening -> "Listening for Hey Copilot"
                     isSpeaking -> "Copilot is speaking"
                     isSending -> "Copilot is thinking"
                     else -> "Start voice command"
@@ -220,6 +229,8 @@ private fun BottomSheet(
     pendingChoices: List<PendingChoice>,
     planProgress: OverlayViewModel.PlanProgress?,
     isListening: Boolean,
+    isVoiceCaptureListening: Boolean,
+    isWakeWordListening: Boolean,
     isSending: Boolean,
     errorMessage: String?,
     canRetryError: Boolean,
@@ -252,11 +263,11 @@ private fun BottomSheet(
 
     // Collapse back to the pill after an idle period with nothing pending.
     LaunchedEffect(
-        isListening, isSending, pendingActions.isEmpty(), pendingChoices.isEmpty(),
+        isVoiceCaptureListening, isSending, pendingActions.isEmpty(), pendingChoices.isEmpty(),
         inputText.isEmpty(), idleTimeoutSec,
     ) {
         if (idleTimeoutSec > 0 &&
-            !isListening &&
+            !isVoiceCaptureListening &&
             !isSending &&
             pendingActions.isEmpty() &&
             pendingChoices.isEmpty() &&
@@ -345,7 +356,9 @@ private fun BottomSheet(
                         WaveformAnimation(Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = partialTranscript.ifBlank { "Listening…" },
+                            text = partialTranscript.ifBlank {
+                                if (isWakeWordListening) "Listening for Hey Copilot…" else "Listening…"
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.tertiary,
                             maxLines = 1,
@@ -551,7 +564,9 @@ private fun BottomSheet(
                     onClick = onMicToggle,
                     modifier = Modifier
                         .size(40.dp)
-                        .semantics { contentDescription = if (isListening) "Stop listening" else "Speak" },
+                        .semantics {
+                            contentDescription = if (isVoiceCaptureListening) "Stop listening" else "Speak"
+                        },
                 ) {
                     Icon(
                         imageVector = Icons.Default.Mic,

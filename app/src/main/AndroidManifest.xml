@@ -49,6 +49,10 @@
     <!-- Notifications -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Keep the assistant alive: sticky FGS + wake word need exemption from -->
+    <!-- Doze/app-standby on aggressive OEM builds. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
     <!-- Device state -->
     <uses-permission android:name="android.permission.QUERY_ADVANCED_PROTECTION_MODE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -226,6 +230,26 @@
                 <action android:name="com.copilot.android.action.WIDGET_VOLUME_UP" />
             </intent-filter>
         </receiver>
+
+        <!-- ======================================================
+             DEVICE ADMIN RECEIVER (screen lock + admin capabilities)
+             ====================================================== -->
+        <receiver
+            android:name=".service.CopilotDeviceAdminReceiver"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin_policies" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".service.CopilotConfirmationReceiver"
+            android:exported="false" />
 
         <!-- ======================================================
              BOOT RECEIVER (restart service on boot)

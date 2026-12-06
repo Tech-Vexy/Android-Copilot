@@ -26,6 +26,8 @@ object AgentToolDeclarations {
             "enabled" to Schema.boolean("true to enable, false to disable"), required = setOf("enabled")),
         fn("setBrightness", "Set screen brightness.",
             "level" to Schema.integer("Brightness percentage 0-100"), required = setOf("level")),
+        fn("turnScreenOn", "Wake the device display (needs Shizuku).", required = emptySet()),
+        fn("turnScreenOff", "Put the device display to sleep (needs Shizuku; asks for confirmation).", required = emptySet()),
         fn("setDoNotDisturb", "Enable or disable Do Not Disturb.",
             "enabled" to Schema.boolean("true to enable DND"), required = setOf("enabled")),
         fn("setAirplaneMode", "Open Airplane Mode settings to toggle it.",
@@ -48,6 +50,13 @@ object AgentToolDeclarations {
             "query" to Schema.string("App name or partial name to search for"), required = setOf("query")),
         fn("startCopilotService", "Start Copilot's own foreground service.", required = emptySet()),
         fn("stopCopilotService", "Stop Copilot's own foreground service.", required = emptySet()),
+
+        // ---- Device admin ----
+        fn("getDeviceAdminStatus", "Report device-admin/device-owner status and which power controls are reachable.", required = emptySet()),
+        fn("lockScreen", "Lock the device screen immediately (needs device admin or Shizuku).", required = emptySet()),
+        fn("rebootDevice", "Reboot the device (needs device owner or Shizuku; asks for confirmation).", required = emptySet()),
+        fn("shutdownDevice", "Power the device off (needs Shizuku; asks for confirmation).", required = emptySet()),
+        fn("wipeDevice", "Factory-reset the device or wipe the managed profile (needs device/profile owner; always confirms).", required = emptySet()),
 
         // ---- On-screen interaction ----
         fn("clickText", "Click a UI element identified by its visible text.",
@@ -92,6 +101,9 @@ object AgentToolDeclarations {
         fn("replyToNotification", "Reply to a notification that supports inline reply.",
             "key" to Schema.string("Notification key"),
             "reply" to Schema.string("Reply text"), required = setOf("key", "reply")),
+        fn("triggerNotificationAction", "Tap a notification action button (e.g. Archive, Delete, Snooze). Use readNotifications first to see available action labels.",
+            "key" to Schema.string("Notification key"),
+            "action" to Schema.string("Action button label, e.g. 'Archive'"), required = setOf("key", "action")),
         fn("undoLast", "Undo the last reversible device change.", required = emptySet()),
 
         // ---- Content enrichment ----
@@ -175,6 +187,10 @@ object AgentToolDeclarations {
             "name" to Schema.string("Workflow name"), required = setOf("name")),
         fn("deleteWorkflow", "Delete a saved workflow by name.",
             "name" to Schema.string("Workflow name"), required = setOf("name")),
+        fn("setWorkflowSchedule", "Set or clear a daily run time for a saved workflow.",
+            "name" to Schema.string("Workflow name"),
+            "time" to Schema.string("Daily run time HH:mm (24h), or 'none' to clear the schedule"),
+            required = setOf("name", "time")),
         fn("startWorkflowRecording", "Start recording device actions into a new workflow.",
             "name" to Schema.string("Name for the workflow being recorded"), required = setOf("name")),
         fn("stopWorkflowRecording", "Stop recording and save the workflow.",
@@ -204,6 +220,7 @@ object AgentToolDeclarations {
         "saveWorkflow",
         "runWorkflow",
         "deleteWorkflow",
+        "setWorkflowSchedule",
         "startWorkflowRecording",
         "stopWorkflowRecording",
     )

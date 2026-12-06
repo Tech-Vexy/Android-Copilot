@@ -60,6 +60,21 @@ class WorkflowsMemoryViewModel @Inject constructor(
         }
     }
 
+    /** Sets ("HH:mm") or clears (null) the daily schedule for a workflow. */
+    fun setWorkflowSchedule(entity: WorkflowEntity, scheduleTime: String?) {
+        viewModelScope.launch {
+            if (workflowAgent.setSchedule(entity, scheduleTime)) {
+                _statusMessage.value = if (scheduleTime == null) {
+                    "Schedule cleared for '${entity.name}'"
+                } else {
+                    "'${entity.name}' will run daily at $scheduleTime"
+                }
+            } else {
+                _statusMessage.value = "Invalid time — use HH:mm (24h)"
+            }
+        }
+    }
+
     fun deleteMemory(entity: MemoryEntity) {
         viewModelScope.launch {
             memoryAgent.deleteMemory(entity)

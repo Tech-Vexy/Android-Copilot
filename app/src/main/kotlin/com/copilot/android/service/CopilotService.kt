@@ -41,6 +41,9 @@ class CopilotService : Service() {
     @Inject
     lateinit var wakeWordDetector: WakeWordDetector
 
+    @Inject
+    lateinit var confirmationNotifier: ConfirmationNotifier
+
     override fun onCreate() {
         super.onCreate()
         Timber.i("CopilotService created")
@@ -48,6 +51,7 @@ class CopilotService : Service() {
         contextProvider.start()
         overlayManager.attach(windowToken = null)
         wakeWordDetector.start()
+        confirmationNotifier.start()
     }
 
     private fun startForegroundCompat() {
@@ -60,6 +64,7 @@ class CopilotService : Service() {
             ACTION_STOP -> {
                 overlayManager.detach()
                 wakeWordDetector.stop()
+                confirmationNotifier.stop()
                 contextProvider.stop()
                 stopSelf()
             }
@@ -74,6 +79,7 @@ class CopilotService : Service() {
     override fun onDestroy() {
         overlayManager.detach()
         wakeWordDetector.stop()
+        confirmationNotifier.stop()
         contextProvider.stop()
         super.onDestroy()
         Timber.i("CopilotService destroyed")
@@ -96,6 +102,13 @@ class CopilotService : Service() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        val lockIntent = PendingIntent.getBroadcast(
+            this,
+            2,
+            Intent(this, CopilotWidgetReceiver::class.java)
+                .setAction(CopilotWidgetReceiver.ACTION_LOCK_SCREEN),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
         return NotificationCompat.Builder(this, CopilotApplication.CHANNEL_SERVICE)
             .setContentTitle("Android Copilot")
             .setContentText("Tap to open • Swipe to dismiss overlay")
@@ -104,6 +117,7 @@ class CopilotService : Service() {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(openIntent)
             .addAction(0, "Stop", stopIntent)
+            .addAction(0, "Lock", lockIntent)
             .build()
     }
 

@@ -26,4 +26,6 @@ class MediaNotificationTools @Inject constructor(
     fun dismissNotification(key: String): ActionResult = notificationTools.dismissNotification(key)
     fun replyToNotification(key: String, reply: String): ActionResult =
         notificationTools.replyToNotification(key, reply)
+    fun triggerNotificationAction(key: String, actionLabel: String): ActionResult =
+        notificationTools.triggerNotificationAction(key, actionLabel)
 }
