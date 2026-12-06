@@ -1,14 +1,22 @@
 package com.copilot.android.ui.settings
 
+import android.app.Activity
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.copilot.android.agent.files.FilesIndexManager
 import com.copilot.android.agent.orchestrator.AgentRunner
+import com.copilot.android.core.googleauth.GoogleAuthManager
+import com.copilot.android.core.googleauth.GoogleAuthManager.ConnectResult
 import com.copilot.android.core.shizuku.ShizukuManager
 import com.copilot.android.data.prefs.CopilotPreferences
 import com.copilot.android.voice.WakeWordDetector
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -18,6 +26,8 @@ class SettingsViewModel @Inject constructor(
     private val shizukuManager: ShizukuManager,
     private val agentRunner: AgentRunner,
     wakeWordDetector: WakeWordDetector,
+    private val googleAuthManager: GoogleAuthManager,
+    private val filesIndexManager: FilesIndexManager,
 ) : ViewModel() {
     val wakeWordEnabled: Flow<Boolean> = preferences.isWakeWordEnabled
     val ttsEnabled: Flow<Boolean> = preferences.isTtsEnabled
@@ -28,9 +38,33 @@ class SettingsViewModel @Inject constructor(
     val protectedPackages: Flow<Set<String>> = preferences.protectedPackages
     val pausedPackages: Flow<Set<String>> = preferences.pausedPackages
     val speechLanguage: Flow<String> = preferences.speechLanguage
+    val wakeWordPhrases: StateFlow<Set<String>> = preferences.wakeWordPhrases
+        .stateIn(viewModelScope, SharingStarted.Eagerly, setOf("hey copilot", "okay copilot", "hi copilot"))
 
     /** Shizuku privileged-bridge state for the Settings status row. */
     val shizukuState: StateFlow<ShizukuManager.State> = shizukuManager.state
+
+    // ---- Integrations: Google account + indexed files ----
+
+    val googleEmail: StateFlow<String?> = googleAuthManager.accountEmail
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val googleConnected: StateFlow<Boolean> = googleAuthManager.connected
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    private val _googleBusy = MutableStateFlow(false)
+    val googleBusy: StateFlow<Boolean> = _googleBusy
+
+    /** One-shot result of the last connect attempt, for the UI snackbar/dialog. */
+    private val _googleConnectMessage = MutableStateFlow<String?>(null)
+    val googleConnectMessage: StateFlow<String?> = _googleConnectMessage
+
+    val indexedFolderName: StateFlow<String?> = preferences.indexedFolderName
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val indexedFileCount: StateFlow<Int> = preferences.indexedFileCount
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+    val indexedAt: StateFlow<Long> = preferences.indexedAt
+        .stateIn(viewModelScope, SharingStarted.Eagerly, 0L)
+    val isIndexing: StateFlow<Boolean> = filesIndexManager.isIndexing
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     /**
      * Whether a wake-word engine is actually bundled.
@@ -57,7 +91,42 @@ class SettingsViewModel @Inject constructor(
     fun removePausedPackage(packageName: String) = viewModelScope.launch {
         preferences.removePausedPackage(packageName)
     }
+    fun addWakeWordPhrase(phrase: String) = viewModelScope.launch {
+        preferences.addWakeWordPhrase(phrase)
+    }
+    fun removeWakeWordPhrase(phrase: String) = viewModelScope.launch {
+        preferences.removeWakeWordPhrase(phrase)
+    }
     fun requestShizukuPermission() = shizukuManager.requestPermission()
+
+    /** Runs the Google OAuth consent flow; requires a foreground Activity. */
+    fun connectGoogle(account: Activity) {
+        if (_googleBusy.value) return
+        _googleBusy.value = true
+        viewModelScope.launch {
+            val result = googleAuthManager.connect(account)
+            _googleConnectMessage.value = when (result) {
+                is ConnectResult.Success ->
+                    "Google account connected${result.email?.let { " ($it)" } ?: ""}"
+                is ConnectResult.Error -> "Google sign-in failed: ${result.message}"
+                ConnectResult.Cancelled -> "Google sign-in cancelled"
+            }
+            _googleBusy.value = false
+        }
+    }
+
+    fun disconnectGoogle() = viewModelScope.launch { googleAuthManager.disconnect() }
+
+    fun consumeGoogleConnectMessage() {
+        _googleConnectMessage.value = null
+    }
+
+    /** Persist the SAF tree picked by the folder picker and reindex. */
+    fun indexFolder(uri: Uri) = filesIndexManager.adoptFolder(uri)
+
+    fun reindexFiles() = viewModelScope.launch { filesIndexManager.reindex() }
+
+    fun clearFileIndex() = viewModelScope.launch { filesIndexManager.clearIndex() }
 
     /** Wipes all persisted chat history and starts a fresh session. */
     fun clearChatHistory() = agentRunner.clearHistory()

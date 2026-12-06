@@ -55,6 +55,14 @@ interface InferenceEngine {
      */
     suspend fun readUrl(url: String): InferenceResult =
         InferenceResult.Failure("URL context is not supported by this backend")
+
+    /**
+     * Run a task through the Gemini code-execution tool (model writes and runs
+     * Python in Google's sandbox, iterating until it has an answer). Cloud
+     * backends only.
+     */
+    suspend fun executeCode(task: String): InferenceResult =
+        InferenceResult.Failure("Code execution is not supported by this backend")
 }
 
 sealed interface InferenceResult {

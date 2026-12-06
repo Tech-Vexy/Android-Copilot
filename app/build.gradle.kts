@@ -71,6 +71,16 @@ android {
             "GEMINI_MODEL",
             "\"${System.getenv("GEMINI_MODEL") ?: "gemini-4-hydrogen"}\"",
         )
+        buildConfigField(
+            "String",
+            "GOOGLE_OAUTH_WEB_CLIENT_ID",
+            "\"${System.getenv("GOOGLE_OAUTH_WEB_CLIENT_ID") ?: ""}\"",
+        )
+        buildConfigField(
+            "String",
+            "GOOGLE_OAUTH_WEB_CLIENT_SECRET",
+            "\"${System.getenv("GOOGLE_OAUTH_WEB_CLIENT_SECRET") ?: ""}\"",
+        )
     }
 
     buildTypes {
@@ -178,6 +188,14 @@ dependencies {
 
     // Google Play services (fused location provider)
     implementation(libs.play.services.location)
+
+    // Google Identity authorization for Workspace APIs (Calendar, Gmail, ...)
+    implementation(libs.play.services.auth)
+
+    // AppSearch — on-device index for user-picked document folders
+    implementation(libs.appsearch)
+    implementation(libs.appsearch.local.storage)
+    implementation(libs.documentfile)
 
     // Shizuku privileged execution bridge
     implementation(libs.shizuku.api)

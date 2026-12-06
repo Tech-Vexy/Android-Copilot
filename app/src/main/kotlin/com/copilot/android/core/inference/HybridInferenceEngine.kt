@@ -73,6 +73,17 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
         )
     }
 
+    /**
+     * Dedicated code-execution model. The code-execution tool must be the only
+     * tool on a model instance, so it cannot share the chat model.
+     */
+    private val codeExecModel by lazy {
+        firebaseAI.generativeModel(
+            modelName = BuildConfig.GEMINI_MODEL,
+            tools = listOf(Tool.codeExecution()),
+        )
+    }
+
     override suspend fun generateText(
         systemPrompt: String,
         userPrompt: String,
@@ -178,6 +189,21 @@ class HybridInferenceEngine @Inject constructor() : InferenceEngine {
         } catch (e: Exception) {
             Timber.e(e, "URL context read failed")
             InferenceResult.Failure("Could not read URL: ${e.message}", e)
+        }
+    }
+
+    override suspend fun executeCode(task: String): InferenceResult {
+        if (task.isBlank()) return InferenceResult.Failure("Empty code-execution task")
+        return try {
+            val prompt = "Complete this task. Write and run Python code as needed, " +
+                "then report the final answer concisely.\n\nTask: $task"
+            val response = codeExecModel.generateContent(userContent(prompt))
+            val text = response.text
+                ?: return InferenceResult.Failure("Empty response from code-execution model")
+            InferenceResult.Complete(text, InferenceSource.CLOUD)
+        } catch (e: Exception) {
+            Timber.e(e, "Code execution failed")
+            InferenceResult.Failure("Code execution failed: ${e.message}", e)
         }
     }
 

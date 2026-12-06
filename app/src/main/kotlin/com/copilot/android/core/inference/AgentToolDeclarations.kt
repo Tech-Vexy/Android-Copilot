@@ -122,6 +122,78 @@ object AgentToolDeclarations {
         fn("readWebPage", "Fetch and summarise a web page by URL.",
             "url" to Schema.string("http(s) URL to read"), required = setOf("url")),
 
+        // ---- Integrations: code execution ----
+        fn("executeCode", "Run Python code in a cloud sandbox to compute, verify or transform data. Use for math, conversions, data processing or anything easier in code.",
+            "task" to Schema.string("What to compute or produce"), required = setOf("task")),
+
+        // ---- Integrations: indexed file retrieval ----
+        fn("fileIndexStatus", "Report which folder is indexed for file search and how many files it contains.", required = emptySet()),
+        fn("searchFiles", "Search the text contents of files in the user-selected indexed folder.",
+            "query" to Schema.string("Keywords to search for"), required = setOf("query")),
+        fn("readIndexedFile", "Read the full text of an indexed file by its relative path or file name (from searchFiles results).",
+            "path" to Schema.string("Relative path or file name"), required = setOf("path")),
+        fn("reindexFiles", "Rebuild the file search index for the selected folder.", required = emptySet()),
+
+        // ---- Integrations: Google account ----
+        fn("googleAuthStatus", "Report whether a Google account is connected for Workspace tools.", required = emptySet()),
+        fn("googleDisconnect", "Disconnect the Google account and disable Workspace tools.", required = emptySet()),
+
+        // ---- Integrations: Google Calendar ----
+        fn("googleCalendarList", "List Google Calendar events in a time window.",
+            "timeMin" to Schema.string("ISO 8601 window start (optional, default now)"),
+            "timeMax" to Schema.string("ISO 8601 window end (optional)"),
+            "maxResults" to Schema.integer("Maximum events to return (default 10)"),
+            required = emptySet()),
+        fn("googleCalendarCreate", "Create a Google Calendar event. Times must be ISO 8601 datetimes.",
+            "summary" to Schema.string("Event title"),
+            "start" to Schema.string("ISO 8601 start datetime, e.g. 2026-12-07T15:00:00"),
+            "end" to Schema.string("ISO 8601 end datetime"),
+            "description" to Schema.string("Optional event description"),
+            "location" to Schema.string("Optional location"),
+            required = setOf("summary", "start", "end")),
+        fn("googleCalendarDelete", "Delete a Google Calendar event by its event id (get ids from googleCalendarList).",
+            "eventId" to Schema.string("Calendar event id"), required = setOf("eventId")),
+
+        // ---- Integrations: Gmail ----
+        fn("gmailSearch", "Search Gmail messages with Gmail query syntax (e.g. 'from:boss newer_than:7d').",
+            "query" to Schema.string("Gmail search query"),
+            "maxResults" to Schema.integer("Maximum messages to return (default 10)"),
+            required = setOf("query")),
+        fn("gmailRead", "Read a full Gmail message by id (get ids from gmailSearch).",
+            "messageId" to Schema.string("Gmail message id"), required = setOf("messageId")),
+        fn("gmailSend", "Send a Gmail message.",
+            "to" to Schema.string("Recipient email address"),
+            "subject" to Schema.string("Email subject"),
+            "body" to Schema.string("Plain-text email body"),
+            required = setOf("to", "subject", "body")),
+
+        // ---- Integrations: Google Docs ----
+        fn("googleDocsCreate", "Create a new Google Doc.",
+            "title" to Schema.string("Document title"), required = setOf("title")),
+        fn("googleDocsRead", "Read the text content of a Google Doc by document id.",
+            "documentId" to Schema.string("Google Docs document id"), required = setOf("documentId")),
+
+        // ---- Integrations: Google Sheets ----
+        fn("googleSheetsRead", "Read a cell range from a Google Sheet.",
+            "spreadsheetId" to Schema.string("Spreadsheet id"),
+            "range" to Schema.string("A1 range, e.g. Sheet1!A1:D20 (default A1:Z100)"),
+            required = setOf("spreadsheetId")),
+        fn("googleSheetsAppend", "Append rows to a Google Sheet. valuesJson is a JSON array of rows, each row an array of cell strings.",
+            "spreadsheetId" to Schema.string("Spreadsheet id"),
+            "range" to Schema.string("Target range/tab, e.g. Sheet1!A1 (optional)"),
+            "valuesJson" to Schema.string("JSON array of rows"),
+            required = setOf("spreadsheetId", "valuesJson")),
+
+        // ---- Integrations: Google Slides ----
+        fn("googleSlidesCreate", "Create a new Google Slides presentation.",
+            "title" to Schema.string("Presentation title"), required = setOf("title")),
+
+        // ---- Integrations: YouTube ----
+        fn("youtubeSearch", "Search YouTube for videos.",
+            "query" to Schema.string("Search query"),
+            "maxResults" to Schema.integer("Maximum results (default 5)"),
+            required = setOf("query")),
+
         // ---- Device info ----
         fn("getDeviceInfo", "Get device model, manufacturer and Android version.", required = emptySet()),
         fn("getBatteryStatus", "Get battery level, charging state and health.", required = emptySet()),

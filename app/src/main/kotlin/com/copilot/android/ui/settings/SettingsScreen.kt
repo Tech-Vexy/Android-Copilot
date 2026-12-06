@@ -1,11 +1,16 @@
 package com.copilot.android.ui.settings
 
+import android.app.Activity
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -53,6 +58,14 @@ fun SettingsScreen(
     val protectedPackages by viewModel.protectedPackages.collectAsState(initial = emptySet())
     val pausedPackages by viewModel.pausedPackages.collectAsState(initial = emptySet())
     val shizukuState by viewModel.shizukuState.collectAsState()
+    val wakeWordPhrases by viewModel.wakeWordPhrases.collectAsState()
+    val googleConnected by viewModel.googleConnected.collectAsState()
+    val googleEmail by viewModel.googleEmail.collectAsState()
+    val googleBusy by viewModel.googleBusy.collectAsState()
+    val googleConnectMessage by viewModel.googleConnectMessage.collectAsState()
+    val indexedFolderName by viewModel.indexedFolderName.collectAsState()
+    val indexedFileCount by viewModel.indexedFileCount.collectAsState()
+    val isIndexing by viewModel.isIndexing.collectAsState()
 
     var isAccessibilityGranted by remember { mutableStateOf(CopilotAccessibilityService.isConnected) }
     var isNotificationGranted by remember {
@@ -250,6 +263,14 @@ fun SettingsScreen(
                 }
             }
 
+            item {
+                WakeWordPhrasesSection(
+                    phrases = wakeWordPhrases,
+                    onAdd = viewModel::addWakeWordPhrase,
+                    onRemove = viewModel::removeWakeWordPhrase,
+                )
+            }
+
             // ---- Overlay ----
             item { SettingsSectionHeader("Overlay") }
             item {
@@ -359,6 +380,73 @@ fun SettingsScreen(
                 )
             }
 
+            // ---- Integrations ----
+            item { SettingsSectionHeader("Integrations") }
+            item {
+                ListItem(
+                    headlineContent = { Text("Google account") },
+                    supportingContent = {
+                        Text(
+                            if (googleConnected) {
+                                "Connected${googleEmail?.let { " as $it" } ?: ""} — Calendar, " +
+                                    "Gmail, Docs, Sheets, Slides and YouTube tools enabled"
+                            } else {
+                                "Not connected — enables Calendar, Gmail, Docs, Sheets, " +
+                                    "Slides and YouTube tools"
+                            },
+                        )
+                    },
+                    leadingContent = { Icon(Icons.Outlined.AccountCircle, null) },
+                    trailingContent = {
+                        if (googleConnected) {
+                            TextButton(onClick = viewModel::disconnectGoogle) { Text("Disconnect") }
+                        } else {
+                            TextButton(
+                                enabled = !googleBusy,
+                                onClick = {
+                                    context.findActivity()?.let(viewModel::connectGoogle)
+                                },
+                            ) {
+                                Text(if (googleBusy) "Connecting…" else "Connect")
+                            }
+                        }
+                    },
+                )
+            }
+            item {
+                val folderPicker = rememberLauncherForActivityResult(
+                    ActivityResultContracts.OpenDocumentTree(),
+                ) { uri -> uri?.let(viewModel::indexFolder) }
+                ListItem(
+                    headlineContent = { Text("Indexed files folder") },
+                    supportingContent = {
+                        Text(
+                            if (indexedFolderName != null) {
+                                "$indexedFolderName — $indexedFileCount file(s) indexed" +
+                                    if (isIndexing) " (indexing…)" else ""
+                            } else {
+                                "Pick a folder so Copilot can search its text files"
+                            },
+                        )
+                    },
+                    leadingContent = { Icon(Icons.Outlined.Folder, null) },
+                    trailingContent = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (indexedFolderName != null) {
+                                TextButton(
+                                    enabled = !isIndexing,
+                                    onClick = viewModel::reindexFiles,
+                                ) { Text("Reindex") }
+                                TextButton(onClick = viewModel::clearFileIndex) { Text("Clear") }
+                            }
+                            TextButton(onClick = { folderPicker.launch(null) }) {
+                                Text(if (indexedFolderName == null) "Choose" else "Change")
+                            }
+                        }
+                    },
+                )
+            }
+
             // ---- Privacy Shield ----
             item { SettingsSectionHeader("Privacy Shield") }
             item {
@@ -408,6 +496,17 @@ fun SettingsScreen(
         }
     }
 
+    googleConnectMessage?.let { message ->
+        AlertDialog(
+            onDismissRequest = viewModel::consumeGoogleConnectMessage,
+            title = { Text("Google account") },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = viewModel::consumeGoogleConnectMessage) { Text("OK") }
+            },
+        )
+    }
+
     if (confirmClearHistory) {
         AlertDialog(
             onDismissRequest = { confirmClearHistory = false },
@@ -430,6 +529,12 @@ fun SettingsScreen(
             },
         )
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 @Composable
@@ -624,6 +729,77 @@ private fun PausedAppsSection(
                 TextButton(onClick = { showAddDialog = false }) {
                     Text("Cancel")
                 }
+            },
+        )
+    }
+}
+
+@Composable
+private fun WakeWordPhrasesSection(
+    phrases: Set<String>,
+    onAdd: (String) -> Unit,
+    onRemove: (String) -> Unit,
+) {
+    var showAddDialog by remember { mutableStateOf(false) }
+    var phraseInput by remember { mutableStateOf("") }
+
+    Column {
+        ListItem(
+            headlineContent = { Text("Wake word phrases") },
+            supportingContent = { Text("${phrases.size} active phrase${if (phrases.size == 1) "" else "s"}") },
+            leadingContent = { Icon(Icons.Outlined.RecordVoiceOver, contentDescription = null) },
+        )
+        Text(
+            text = "Phrases that wake Copilot. Each phrase is matched case-insensitively anywhere in a spoken utterance.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+        phrases.sorted().forEach { phrase ->
+            ListItem(
+                headlineContent = { Text(phrase) },
+                leadingContent = { Icon(Icons.Outlined.Mic, contentDescription = null) },
+                trailingContent = {
+                    IconButton(onClick = { onRemove(phrase) }) {
+                        Icon(Icons.Outlined.Delete, contentDescription = "Remove phrase")
+                    }
+                },
+            )
+        }
+        TextButton(
+            onClick = { phraseInput = ""; showAddDialog = true },
+            modifier = Modifier.padding(start = 8.dp),
+        ) {
+            Text("Add phrase")
+        }
+    }
+
+    if (showAddDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddDialog = false },
+            title = { Text("Add wake phrase") },
+            text = {
+                OutlinedTextField(
+                    value = phraseInput,
+                    onValueChange = { phraseInput = it },
+                    label = { Text("Phrase") },
+                    supportingText = { Text("Example: hey copilot") },
+                    singleLine = true,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (phraseInput.isNotBlank()) {
+                            onAdd(phraseInput.trim().lowercase())
+                            showAddDialog = false
+                        }
+                    },
+                    enabled = phraseInput.isNotBlank(),
+                ) { Text("Add") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddDialog = false }) { Text("Cancel") }
             },
         )
     }

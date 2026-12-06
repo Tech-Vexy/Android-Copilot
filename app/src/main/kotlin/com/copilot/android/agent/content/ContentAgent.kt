@@ -115,6 +115,18 @@ class ContentAgent @Inject constructor(
     }
 
     // -----------------------------------------------------------------------
+    // Code execution (Gemini code-execution tool)
+    // -----------------------------------------------------------------------
+
+    suspend fun executeCode(task: String): String {
+        return when (val result = inferenceEngine.executeCode(task)) {
+            is InferenceResult.Complete -> result.fullText
+            is InferenceResult.Failure -> "Code execution failed: ${result.message}"
+            else -> ""
+        }
+    }
+
+    // -----------------------------------------------------------------------
     // Generic summarisation / free-form
     // -----------------------------------------------------------------------
 
