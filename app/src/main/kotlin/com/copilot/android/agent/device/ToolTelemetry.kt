@@ -22,8 +22,9 @@ import javax.inject.Singleton
  */
 @Singleton
 class ToolTelemetry @Inject constructor(
-    private val toolStatDao: ToolStatDao? = null,
+    private val toolStatDao: ToolStatDao?,
 ) {
+    constructor() : this(null)
 
     data class ToolStat(
         val toolName: String,
