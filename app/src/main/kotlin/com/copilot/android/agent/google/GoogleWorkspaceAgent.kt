@@ -15,8 +15,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Google Workspace tools for the assistant — the Android equivalent of the
- * ADK Google Apps toolsets (Calendar, Gmail, Docs, Sheets, Slides, YouTube).
+ * Google Workspace tools for the assistant (Calendar, Gmail, Docs, Sheets,
+ * Slides, and YouTube).
  *
  * Each method maps to one agent-facing tool and returns a compact text
  * summary suitable for feeding back into the observe–act loop. All calls go

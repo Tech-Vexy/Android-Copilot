@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.copilot.android.agent.files.FilesIndexManager
 import com.copilot.android.agent.orchestrator.AgentRunner
+import com.copilot.android.core.inference.OpenAIProviderConfig
 import com.copilot.android.core.googleauth.GoogleAuthManager
 import com.copilot.android.core.googleauth.GoogleAuthManager.ConnectResult
 import com.copilot.android.core.shizuku.ShizukuManager
@@ -40,6 +41,14 @@ class SettingsViewModel @Inject constructor(
     val speechLanguage: Flow<String> = preferences.speechLanguage
     val wakeWordPhrases: StateFlow<Set<String>> = preferences.wakeWordPhrases
         .stateIn(viewModelScope, SharingStarted.Eagerly, CopilotPreferences.DEFAULT_WAKE_WORD_PHRASES)
+    val openAiBaseUrl: StateFlow<String> = preferences.openAiBaseUrl
+        .stateIn(viewModelScope, SharingStarted.Eagerly, OpenAIProviderConfig.DEFAULT_BASE_URL)
+    val openAiModel: StateFlow<String> = preferences.openAiModel
+        .stateIn(viewModelScope, SharingStarted.Eagerly, OpenAIProviderConfig.DEFAULT_MODEL)
+    val openAiApiKeyConfigured: StateFlow<Boolean> = preferences.hasOpenAiApiKey
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    private val _openAiSettingsMessage = MutableStateFlow<String?>(null)
+    val openAiSettingsMessage: StateFlow<String?> = _openAiSettingsMessage
 
     /** Shizuku privileged-bridge state for the Settings status row. */
     val shizukuState: StateFlow<ShizukuManager.State> = shizukuManager.state
@@ -79,6 +88,25 @@ class SettingsViewModel @Inject constructor(
     fun setOverlayLocked(v: Boolean) = viewModelScope.launch { preferences.setOverlayLocked(v) }
     fun setOverlayIdleTimeoutSec(sec: Int) = viewModelScope.launch { preferences.setOverlayIdleTimeoutSec(sec) }
     fun setTheme(v: String) = viewModelScope.launch { preferences.setTheme(v) }
+    fun saveOpenAiProviderSettings(baseUrl: String, model: String, apiKey: String) = viewModelScope.launch {
+        try {
+            preferences.saveOpenAiProviderSettings(baseUrl, model, apiKey)
+            _openAiSettingsMessage.value = when {
+                apiKey.isNotBlank() -> "Provider settings and encrypted API key saved."
+                openAiApiKeyConfigured.value -> "Provider settings saved."
+                else -> "Provider settings saved. Add an API key to start chatting."
+            }
+        } catch (e: IllegalArgumentException) {
+            _openAiSettingsMessage.value = e.message ?: "Provider settings are invalid."
+        } catch (e: Exception) {
+            _openAiSettingsMessage.value = "Could not save provider settings: ${e.message}"
+        }
+    }
+
+    fun clearOpenAiApiKey() = viewModelScope.launch {
+        preferences.clearOpenAiApiKey()
+        _openAiSettingsMessage.value = "Provider API key removed."
+    }
     fun addProtectedPackage(packageName: String) = viewModelScope.launch {
         preferences.addProtectedPackage(packageName)
     }

@@ -17,6 +17,7 @@ import com.copilot.android.core.RiskTier
 import com.copilot.android.core.context.ContextFormattingUtil
 import com.copilot.android.core.context.DeviceContextProvider
 import com.copilot.android.core.context.DeviceContextSnapshot
+import com.copilot.android.core.telemetry.AgentTracing
 import com.copilot.android.core.inference.InferenceEngine
 import com.copilot.android.core.inference.InferenceResult
 import com.copilot.android.core.inference.ModelToolCall
@@ -122,7 +123,7 @@ class AgentRunner @Inject constructor(
     /**
      * Current session id for persistence. [sessionIdDeferred] only gates the
      * one-time restore; after that the live [sessionId] property is the source
-     * of truth so [startNewSession] actually redirects saves to the new file.
+     * of truth so [startNewSession] actually redirects saves to the new session.
      */
     private suspend fun currentSessionId(): String {
         sessionIdDeferred.await()
@@ -150,7 +151,7 @@ class AgentRunner @Inject constructor(
             Timber.i("Message ignored — Copilot paused in %s", foregroundPkg)
             val pausedMsg = "Copilot is paused in this app."
             emit(AgentEvent.Token(pausedMsg))
-            emit(AgentEvent.ResponseComplete(pausedMsg, InferenceSource.ON_DEVICE))
+            emit(AgentEvent.ResponseComplete(pausedMsg, InferenceSource.UNAVAILABLE))
             return@flow
         }
 
@@ -197,7 +198,7 @@ class AgentRunner @Inject constructor(
                     _pendingActions.value = pendingActionsMap.values.toList()
                     persistExchange(userText, "❌ Cancelled: ${action.title}", sid)
                     emit(AgentEvent.Token("❌ Cancelled.\n"))
-                    emit(AgentEvent.ResponseComplete("❌ Cancelled.", InferenceSource.ON_DEVICE))
+                    emit(AgentEvent.ResponseComplete("❌ Cancelled.", InferenceSource.UNAVAILABLE))
                     return@flow
                 }
             }
@@ -309,6 +310,36 @@ class AgentRunner @Inject constructor(
      * same memory snapshot rather than querying the DB on every step.
      */
     private suspend fun runAgentTurn(
+        userText: String,
+        firstPrompt: String,
+        useComputerUseModel: Boolean,
+        priorNotes: List<String>,
+        priorAttempts: Set<ActionAttemptKey> = emptySet(),
+        systemPromptOverride: String? = null,
+        emit: suspend (AgentEvent) -> Unit,
+    ): AgentTurnResult {
+        val sid = runCatching { currentSessionId() }.getOrNull()
+        return AgentTracing.trace(
+            name = "invoke_agent Copilot",
+            operation = "gen_ai.invoke_agent",
+            conversationId = sid,
+            agentName = "Copilot",
+            data = mapOf(
+                "gen_ai.operation.name" to "invoke_agent",
+                "gen_ai.pipeline.name" to "copilot-agent",
+                "agent.computer_use" to useComputerUseModel,
+            ),
+        ) { ctx ->
+            runAgentTurnInternal(
+                userText, firstPrompt, useComputerUseModel, priorNotes,
+                priorAttempts, systemPromptOverride, emit,
+            ).also { result ->
+                ctx.span?.setData("agent.failed", result.failed)
+            }
+        }
+    }
+
+    private suspend fun runAgentTurnInternal(
         userText: String,
         firstPrompt: String,
         useComputerUseModel: Boolean,
@@ -1068,7 +1099,7 @@ class AgentRunner @Inject constructor(
         startNewSession()
         scope.launch {
             runCatching { sessionRepository.deleteAllSessions() }
-                .onFailure { Timber.w(it, "Failed to delete session files") }
+                .onFailure { Timber.w(it, "Failed to delete chat history") }
         }
         Timber.i("Chat history cleared")
     }
@@ -1252,8 +1283,6 @@ Capabilities:
 - Describe what's on screen
 - Save, record and replay named device workflows
 - Remember user preferences and habits (explicit rememberFact/forgetFact tools)
-- Search the web and read web pages (Google Search grounding)
-- Run Python code in a cloud sandbox for calculations and data tasks (executeCode)
 - Search and read files inside the user's indexed folder (searchFiles/readIndexedFile)
 - Manage Google Calendar, Gmail, Docs, Sheets and Slides, and search YouTube
   when a Google account is connected in Settings
@@ -1289,10 +1318,7 @@ Behaviour rules:
 - Use rememberFact when the user explicitly asks you to remember something;
   use forgetFact to remove memories
 - Use undoLast when the user asks to undo or revert the last reversible change
-- Use webSearch for current events, prices, weather, or facts that may be
-  outdated; use readWebPage when the user gives a specific URL
-- Use executeCode for precise math, unit conversions, data processing or
-  anything easier verified in code
+- Do not claim to search the live web or run code; those tools are not configured
 - For questions about the user's files, use searchFiles then readIndexedFile;
   if no folder is indexed, tell the user to pick one in Settings
 - Google Workspace tools (googleCalendar*, gmail*, googleDocs*, googleSheets*,

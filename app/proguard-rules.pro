@@ -1,15 +1,3 @@
-# Keep ADK tool annotations
--keep @com.google.adk.tools.Tool class * { *; }
--keepclassmembers class * {
-    @com.google.adk.tools.Tool *;
-}
-
-# Keep Firebase AI Logic
--keep class com.google.firebase.ai.** { *; }
-
-# Keep ONNX Runtime
--keep class ai.onnxruntime.** { *; }
-
 # Keep Room
 -keep class * extends androidx.room.RoomDatabase
 -keep @androidx.room.Entity class *

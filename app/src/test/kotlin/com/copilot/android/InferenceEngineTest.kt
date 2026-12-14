@@ -12,11 +12,11 @@ class InferenceEngineTest {
 
     @Test
     fun `FakeInferenceEngine generates expected text`() = runTest {
-        val engine = FakeInferenceEngine(scriptedResponse = "Hello world", source = InferenceSource.ON_DEVICE)
+        val engine = FakeInferenceEngine(scriptedResponse = "Hello world", source = InferenceSource.CLOUD)
         val result = engine.generateText("system", "user")
         assertTrue(result is InferenceResult.Complete)
         assertEquals("Hello world", (result as InferenceResult.Complete).fullText)
-        assertEquals(InferenceSource.ON_DEVICE, result.source)
+        assertEquals(InferenceSource.CLOUD, result.source)
         assertEquals(1, engine.generateCalls)
     }
 
@@ -41,14 +41,6 @@ class InferenceEngineTest {
         assertEquals(2, engine.streamCalls)
     }
 
-    @Test
-    fun `FailingOnDeviceFake returns cloud source and flags fallback`() = runTest {
-        val engine = FailingOnDeviceFake(cloudResponse = "cloud-answer")
-        val result = engine.generateText("sys", "usr")
-        assertTrue(result is InferenceResult.Complete)
-        assertEquals(InferenceSource.CLOUD, (result as InferenceResult.Complete).source)
-        assertTrue(engine.fallbackTriggered)
-    }
 
     @Test
     fun `FakeInferenceEngine returns Failure when scripted response is error marker`() = runTest {

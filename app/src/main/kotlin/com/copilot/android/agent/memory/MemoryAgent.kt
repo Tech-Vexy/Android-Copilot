@@ -21,8 +21,7 @@ import javax.inject.Singleton
  *  - [getMemoriesForPrompt] — retrieves the top-k memories for system-prompt injection
  *  - CRUD for the "My Profile" screen
  *
- * Storage is Room-backed via [MemoryDao]. AppSearch MemoryService would be the
- * full-ADK approach; the Room DAO keeps the same semantic API with simpler setup.
+ * Storage is Room-backed via [MemoryDao].
  */
 @Singleton
 class MemoryAgent @Inject constructor(

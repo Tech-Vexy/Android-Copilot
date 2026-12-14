@@ -1,6 +1,6 @@
 package com.copilot.android.di
 
-import com.copilot.android.core.inference.HybridInferenceEngine
+import com.copilot.android.core.inference.KoogInferenceEngine
 import com.copilot.android.core.inference.InferenceEngine
 import dagger.Binds
 import dagger.Module
@@ -14,5 +14,5 @@ abstract class InferenceModule {
 
     @Binds
     @Singleton
-    abstract fun bindInferenceEngine(impl: HybridInferenceEngine): InferenceEngine
+    abstract fun bindInferenceEngine(impl: KoogInferenceEngine): InferenceEngine
 }

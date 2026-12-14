@@ -302,10 +302,10 @@ private fun onboardingSteps(): List<OnboardingStep> = listOf(
     OnboardingStep(
         title = "Accessibility Access",
         description = "Allows Copilot to read what's on screen and control your device on your behalf.",
-        whyExplanation = "Required to navigate apps, click buttons, and understand screen content.",
+        whyExplanation = "Only needed for screen reading and UI automation; basic chat works without it.",
         icon = Icons.Outlined.Accessibility,
         primaryLabel = "Open Accessibility Settings",
-        isSkippable = false,
+        isSkippable = true,
     ),
     OnboardingStep(
         title = "Notification Access",
@@ -318,10 +318,10 @@ private fun onboardingSteps(): List<OnboardingStep> = listOf(
     OnboardingStep(
         title = "Display Over Other Apps",
         description = "Allows the Copilot bubble to appear on top of any app.",
-        whyExplanation = "Required for the floating chat overlay.",
+        whyExplanation = "Only needed for the floating assistant bubble; you can use the app without it.",
         icon = Icons.Outlined.Layers,
         primaryLabel = "Grant Permission",
-        isSkippable = false,
+        isSkippable = true,
     ),
     OnboardingStep(
         title = "Microphone Access",
@@ -330,7 +330,7 @@ private fun onboardingSteps(): List<OnboardingStep> = listOf(
             "Device admin and wake-word options are available in Copilot Settings.",
         icon = Icons.Outlined.Mic,
         primaryLabel = "Allow Microphone & Finish",
-        isSkippable = false,
+        isSkippable = true,
     ),
 )
 

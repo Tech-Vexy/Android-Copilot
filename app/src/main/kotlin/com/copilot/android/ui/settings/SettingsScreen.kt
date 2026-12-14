@@ -25,11 +25,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.copilot.android.core.inference.OpenAIProviderConfig
 import com.copilot.android.core.security.SensitiveAppGuard
 import com.copilot.android.core.shizuku.ShizukuManager
 import com.copilot.android.data.prefs.CopilotPreferences
@@ -67,6 +71,10 @@ fun SettingsScreen(
     val indexedFolderName by viewModel.indexedFolderName.collectAsState()
     val indexedFileCount by viewModel.indexedFileCount.collectAsState()
     val isIndexing by viewModel.isIndexing.collectAsState()
+    val openAiBaseUrl by viewModel.openAiBaseUrl.collectAsState()
+    val openAiModel by viewModel.openAiModel.collectAsState()
+    val openAiApiKeyConfigured by viewModel.openAiApiKeyConfigured.collectAsState()
+    val openAiSettingsMessage by viewModel.openAiSettingsMessage.collectAsState()
 
     var isAccessibilityGranted by remember { mutableStateOf(CopilotAccessibilityService.isConnected) }
     var isNotificationGranted by remember {
@@ -385,6 +393,16 @@ fun SettingsScreen(
             // ---- Integrations ----
             item { SettingsSectionHeader("Integrations") }
             item {
+                OpenAIProviderSettingsSection(
+                    baseUrl = openAiBaseUrl,
+                    model = openAiModel,
+                    apiKeyConfigured = openAiApiKeyConfigured,
+                    message = openAiSettingsMessage,
+                    onSave = viewModel::saveOpenAiProviderSettings,
+                    onClearApiKey = viewModel::clearOpenAiApiKey,
+                )
+            }
+            item {
                 ListItem(
                     headlineContent = { Text("Google account") },
                     supportingContent = {
@@ -475,7 +493,7 @@ fun SettingsScreen(
             item {
                 ListItem(
                     headlineContent = { Text("Android Copilot") },
-                    supportingContent = { Text("Version 1.0.0 — Kotlin + ADK 1.0 + Firebase AI Logic") },
+                    supportingContent = { Text("Version 1.0.0 — Kotlin + Koog") },
                     leadingContent = { Icon(Icons.Outlined.Info, null) },
                 )
             }
@@ -814,6 +832,77 @@ private fun WakeWordPhrasesSection(
             dismissButton = {
                 TextButton(onClick = { showAddDialog = false }) { Text("Cancel") }
             },
+        )
+    }
+}
+
+@Composable
+private fun OpenAIProviderSettingsSection(
+    baseUrl: String,
+    model: String,
+    apiKeyConfigured: Boolean,
+    message: String?,
+    onSave: (String, String, String) -> Unit,
+    onClearApiKey: () -> Unit,
+) {
+    var endpoint by remember(baseUrl) { mutableStateOf(baseUrl) }
+    var modelId by remember(model) { mutableStateOf(model) }
+    var apiKey by remember { mutableStateOf("") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("OpenAI-compatible provider", style = MaterialTheme.typography.titleSmall)
+        Text(
+            text = if (apiKeyConfigured) "API key saved on this device" else "API key not configured",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+        )
+        OutlinedTextField(
+            value = endpoint,
+            onValueChange = { endpoint = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Base URL") },
+            supportingText = { Text("For NVIDIA NIM: ${OpenAIProviderConfig.DEFAULT_BASE_URL}") },
+            singleLine = true,
+        )
+        OutlinedTextField(
+            value = modelId,
+            onValueChange = { modelId = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Model ID") },
+            singleLine = true,
+        )
+        OutlinedTextField(
+            value = apiKey,
+            onValueChange = { apiKey = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text(if (apiKeyConfigured) "Replace API key (optional)" else "API key") },
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            singleLine = true,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                onSave(endpoint, modelId, apiKey)
+                apiKey = ""
+            }) {
+                Text("Save provider")
+            }
+            if (apiKeyConfigured) {
+                TextButton(onClick = onClearApiKey) { Text("Forget key") }
+            }
+        }
+        message?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall)
+        }
+        Text(
+            text = "Requests go directly from this device to your provider. The API key is encrypted with Android Keystore.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
         )
     }
 }

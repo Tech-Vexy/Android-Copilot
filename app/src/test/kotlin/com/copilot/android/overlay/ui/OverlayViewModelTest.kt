@@ -1,23 +1,21 @@
 package com.copilot.android.overlay.ui
 
-import com.copilot.android.agent.orchestrator.AgentRunner
 import com.copilot.android.core.AgentEvent
 import com.copilot.android.core.ChatMessage
 import com.copilot.android.core.InferenceSource
 import com.copilot.android.core.PendingAction
+import com.copilot.android.core.PendingChoice
 import com.copilot.android.core.RiskTier
-import com.copilot.android.core.tts.TtsManager
 import com.copilot.android.data.prefs.CopilotPreferences
-import com.copilot.android.voice.VoiceInputManager
-import com.copilot.android.voice.WakeWordDetector
+import com.copilot.android.davoice.DavoiceVoiceManager
+import com.copilot.android.davoice.DavoiceVoiceManager.PlanProgress
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -35,65 +33,64 @@ import org.junit.Test
 class OverlayViewModelTest {
 
     private val testDispatcher = UnconfinedTestDispatcher()
-    private lateinit var historyFlow: MutableStateFlow<List<ChatMessage>>
+    private lateinit var messagesFlow: MutableStateFlow<List<ChatMessage>>
     private lateinit var pendingActionsFlow: MutableStateFlow<List<PendingAction>>
-    private lateinit var transcriptFlow: MutableSharedFlow<String>
-    private lateinit var captureEventsFlow: MutableSharedFlow<VoiceInputManager.CaptureEvent>
+    private lateinit var pendingChoicesFlow: MutableStateFlow<List<PendingChoice>>
     private lateinit var listeningFlow: MutableStateFlow<Boolean>
-    private lateinit var assistantActiveFlow: MutableStateFlow<Boolean>
     private lateinit var wakeWordListeningFlow: MutableStateFlow<Boolean>
     private lateinit var speakingFlow: MutableStateFlow<Boolean>
-    private lateinit var busyFlow: MutableStateFlow<Boolean>
-    private lateinit var speechLanguageFlow: MutableStateFlow<String>
-    private lateinit var agentRunner: AgentRunner
-    private lateinit var voiceInputManager: VoiceInputManager
-    private lateinit var wakeWordDetector: WakeWordDetector
-    private lateinit var ttsManager: TtsManager
+    private lateinit var sendingFlow: MutableStateFlow<Boolean>
+    private lateinit var voiceSessionFlow: MutableStateFlow<Boolean>
+    private lateinit var voiceCaptureFlow: MutableStateFlow<Boolean>
+    private lateinit var partialFlow: MutableStateFlow<String>
+    private lateinit var errorFlow: MutableStateFlow<String?>
+    private lateinit var retryFlow: MutableStateFlow<String?>
+    private lateinit var planProgressFlow: MutableStateFlow<PlanProgress?>
+    private lateinit var inferenceSourceFlow: MutableStateFlow<InferenceSource?>
+    private lateinit var voice: DavoiceVoiceManager
     private lateinit var preferences: CopilotPreferences
     private lateinit var viewModel: OverlayViewModel
 
     @Before
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
-        historyFlow = MutableStateFlow(emptyList())
+        messagesFlow = MutableStateFlow(emptyList())
         pendingActionsFlow = MutableStateFlow(emptyList())
-        transcriptFlow = MutableSharedFlow(extraBufferCapacity = 4)
-        captureEventsFlow = MutableSharedFlow(extraBufferCapacity = 4)
+        pendingChoicesFlow = MutableStateFlow(emptyList())
         listeningFlow = MutableStateFlow(false)
-        assistantActiveFlow = MutableStateFlow(false)
         wakeWordListeningFlow = MutableStateFlow(false)
         speakingFlow = MutableStateFlow(false)
-        busyFlow = MutableStateFlow(false)
-        speechLanguageFlow = MutableStateFlow("")
+        sendingFlow = MutableStateFlow(false)
+        voiceSessionFlow = MutableStateFlow(false)
+        voiceCaptureFlow = MutableStateFlow(false)
+        partialFlow = MutableStateFlow("")
+        errorFlow = MutableStateFlow(null)
+        retryFlow = MutableStateFlow(null)
+        planProgressFlow = MutableStateFlow(null)
+        inferenceSourceFlow = MutableStateFlow(null)
 
-        agentRunner = mockk(relaxed = true) {
-            every { conversationHistory } returns historyFlow
+        voice = mockk(relaxed = true) {
+            every { messages } returns messagesFlow
             every { pendingActions } returns pendingActionsFlow
-        }
-        voiceInputManager = mockk(relaxed = true) {
-            every { transcript } returns transcriptFlow
-            every { captureEvents } returns captureEventsFlow
+            every { pendingChoices } returns pendingChoicesFlow
             every { isListening } returns listeningFlow
-            every { isAssistantActive } returns assistantActiveFlow
+            every { isWakeWordListening } returns wakeWordListeningFlow
+            every { isVoiceCaptureListening } returns voiceCaptureFlow
+            every { isSpeaking } returns speakingFlow
+            every { isSending } returns sendingFlow
+            every { isVoiceSessionActive } returns voiceSessionFlow
+            every { partialTranscript } returns partialFlow
+            every { errorMessage } returns errorFlow
+            every { errorRetryText } returns retryFlow
+            every { planProgress } returns planProgressFlow
+            every { inferenceSource } returns inferenceSourceFlow
+            every { sendMessage(any()) } returns emptyFlow()
         }
-        wakeWordDetector = mockk {
-            every { isListening } returns wakeWordListeningFlow
-        }
-        ttsManager = mockk(relaxed = true)
-        every { ttsManager.isSpeaking } returns speakingFlow
-        every { ttsManager.isBusy } returns busyFlow
         preferences = mockk {
             every { overlayIdleTimeoutSec } returns flowOf(30)
-            every { speechLanguage } returns speechLanguageFlow
         }
 
-        viewModel = OverlayViewModel(
-            agentRunner = agentRunner,
-            voiceInputManager = voiceInputManager,
-            wakeWordDetector = wakeWordDetector,
-            ttsManager = ttsManager,
-            preferences = preferences,
-        )
+        viewModel = OverlayViewModel(voice = voice, preferences = preferences)
     }
 
     @After
@@ -102,49 +99,16 @@ class OverlayViewModelTest {
     }
 
     @Test
-    fun `sendMessage streams tokens then settles cleanly to persisted history`() = runTest {
-        every { agentRunner.sendMessage("hello") } returns flow {
-            emit(AgentEvent.Token("Hi "))
-            emit(AgentEvent.Token("there"))
-            historyFlow.value = listOf(
-                ChatMessage(text = "hello", fromUser = true),
-                ChatMessage(text = "Hi there", fromUser = false),
-            )
-            emit(AgentEvent.ResponseComplete("Hi there", InferenceSource.ON_DEVICE))
-        }
-
-        viewModel.sendMessage("hello")
-
-        assertEquals(2, viewModel.messages.value.size)
-        assertEquals("Hi there", viewModel.messages.value[1].text)
-        assertEquals(InferenceSource.ON_DEVICE, viewModel.inferenceSource.value)
-        assertFalse(viewModel.isSending.value)
-        verify { ttsManager.beginSpeechStream() }
-        verify { ttsManager.appendSpeechDelta("Hi ") }
-        verify { ttsManager.appendSpeechDelta("there") }
-        verify { ttsManager.endSpeechStream("Hi there") }
-        verify { voiceInputManager.setAssistantActive(true) }
-        verify { voiceInputManager.setAssistantActive(false) }
+    fun `ensureReady is kicked off when the view model is created`() {
+        verify { voice.ensureReady() }
     }
 
     @Test
-    fun `error event sets dismissible errorMessage even when history emits`() = runTest {
-        every { agentRunner.sendMessage("oops") } returns flow {
-            historyFlow.value = listOf(ChatMessage(text = "oops", fromUser = true))
-            emit(AgentEvent.Error("Network timeout"))
-        }
+    fun `messages and pending state are forwarded from the voice manager`() {
+        val msg = ChatMessage(text = "hi", fromUser = true)
+        messagesFlow.value = listOf(msg)
+        assertEquals(listOf(msg), viewModel.messages.value)
 
-        viewModel.sendMessage("oops")
-
-        assertEquals("Network timeout", viewModel.errorMessage.value)
-        assertFalse(viewModel.isSending.value)
-
-        viewModel.dismissError()
-        assertNull(viewModel.errorMessage.value)
-    }
-
-    @Test
-    fun `confirmAction and rejectAction delegate to AgentRunner`() = runTest {
         val action = PendingAction(
             id = "act-1",
             toolName = "makeCall",
@@ -155,101 +119,104 @@ class OverlayViewModelTest {
         )
         pendingActionsFlow.value = listOf(action)
         assertEquals(1, viewModel.pendingActions.value.size)
+    }
 
+    @Test
+    fun `sendMessage delegates to the voice manager`() = runTest {
+        every { voice.sendMessage("hello") } returns flowOf(
+            AgentEvent.Token("Hi"),
+            AgentEvent.ResponseComplete("Hi", InferenceSource.CLOUD),
+        )
+
+        viewModel.sendMessage("hello")
+
+        verify { voice.sendMessage("hello") }
+    }
+
+    @Test
+    fun `confirmAction and rejectAction delegate to the voice manager`() {
         viewModel.confirmAction("act-1")
-        verify { agentRunner.confirmAction("act-1") }
+        verify { voice.confirmAction("act-1") }
 
         viewModel.rejectAction("act-1")
-        verify { agentRunner.rejectAction("act-1") }
+        verify { voice.rejectAction("act-1") }
     }
 
     @Test
-    fun `voice button starts listening without expanding overlay`() = runTest {
-        viewModel.toggleMic()
-
-        verify { voiceInputManager.startListening() }
-        assertFalse(viewModel.isExpanded.value)
-
-        listeningFlow.value = true
-
-        assertTrue(viewModel.isListening.value)
-        assertFalse(viewModel.isExpanded.value)
-    }
-
-    @Test
-    fun `voice button stops listening without collapsing or expanding overlay`() = runTest {
-        listeningFlow.value = true
-
-        viewModel.toggleMic()
-
-        verify { voiceInputManager.stopListening() }
-        assertFalse(viewModel.isExpanded.value)
-    }
-
-    @Test
-    fun `voice button interrupts speech before starting microphone capture`() = runTest {
-        busyFlow.value = true
-
-        viewModel.toggleMic()
-
-        verify { ttsManager.stop() }
-        verify { voiceInputManager.startListening() }
-    }
-
-    @Test
-    fun `wake word activity is reflected without changing the tap to speak behavior`() = runTest {
+    fun `listening state combines capture and wake word`() {
         wakeWordListeningFlow.value = true
-
         assertTrue(viewModel.isListening.value)
         assertTrue(viewModel.isWakeWordListening.value)
         assertFalse(viewModel.isVoiceCaptureListening.value)
 
-        viewModel.toggleMic()
-
-        verify { voiceInputManager.startListening() }
-        verify(exactly = 0) { voiceInputManager.stopListening() }
+        voiceCaptureFlow.value = true
+        wakeWordListeningFlow.value = false
+        assertTrue(viewModel.isListening.value)
+        assertTrue(viewModel.isVoiceCaptureListening.value)
     }
 
     @Test
-    fun `speaking state is exposed for the floating voice control`() {
-        speakingFlow.value = true
+    fun `voice button toggles capture without expanding overlay`() = runTest {
+        viewModel.toggleMic()
 
+        verify { voice.toggleMic() }
+        assertFalse(viewModel.isExpanded.value)
+    }
+
+    @Test
+    fun `speaking state is forwarded for the floating voice control`() {
+        speakingFlow.value = true
         assertTrue(viewModel.isSpeaking.value)
     }
 
     @Test
-    fun `startNewSession stops TTS, clears error, and delegates to AgentRunner`() = runTest {
-        every { agentRunner.sendMessage("fail") } returns flow {
-            emit(AgentEvent.Error("boom"))
-        }
-        viewModel.sendMessage("fail")
-        assertTrue(viewModel.errorMessage.value != null)
-
+    fun `startNewSession clears state through the voice manager`() {
+        errorFlow.value = "boom"
         viewModel.startNewSession()
 
-        assertNull(viewModel.errorMessage.value)
-        verify { ttsManager.stop() }
-        verify { agentRunner.startNewSession() }
+        verify { voice.startNewSession() }
     }
 
     @Test
-    fun `onBubbleTap activates voice session and opens mic without greeting`() = runTest {
-        viewModel.onBubbleTap()
-
-        assertTrue(viewModel.isVoiceSessionActive.value)
-        verify { voiceInputManager.setSessionActive(true) }
-        verify { voiceInputManager.startListening() }
-        verify(exactly = 0) { ttsManager.speak(any(), any()) }
+    fun `dismissError delegates to the voice manager`() {
+        viewModel.dismissError()
+        verify { voice.dismissError() }
     }
 
     @Test
-    fun `second onBubbleTap deactivates voice session`() = runTest {
-        viewModel.onBubbleTap()
-        viewModel.onBubbleTap()
+    fun `retryLastMessage resends the stored error text`() = runTest {
+        retryFlow.value = "try again"
+        viewModel.retryLastMessage()
 
-        assertFalse(viewModel.isVoiceSessionActive.value)
-        verify { voiceInputManager.setSessionActive(false) }
-        verify { voiceInputManager.stopListening() }
-        verify { ttsManager.stop() }
+        verify { voice.sendMessage("try again") }
+    }
+
+    @Test
+    fun `onBubbleTap delegates to the voice manager`() {
+        viewModel.onBubbleTap()
+        verify { voice.onBubbleTap() }
+    }
+
+    @Test
+    fun `expand and collapse toggle the sheet state`() {
+        assertFalse(viewModel.isExpanded.value)
+        viewModel.expand()
+        assertTrue(viewModel.isExpanded.value)
+        viewModel.collapse()
+        assertFalse(viewModel.isExpanded.value)
+    }
+
+    @Test
+    fun `speakMessage delegates to the voice manager`() {
+        viewModel.speakMessage("hello there")
+        verify { voice.speakMessage("hello there") }
+    }
+
+    @Test
+    fun `choice actions are no-ops delegated to the voice manager`() {
+        viewModel.selectChoice("c1", "o1")
+        verify { voice.selectChoice("c1", "o1") }
+        viewModel.dismissChoice("c1")
+        verify { voice.dismissChoice("c1") }
     }
 }

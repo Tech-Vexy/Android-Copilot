@@ -2,9 +2,13 @@ package com.copilot.android.di
 
 import android.content.Context
 import com.copilot.android.data.db.AuditLogDao
+import com.copilot.android.data.db.ChatMessageDao
+import com.copilot.android.data.db.ChatSessionDao
 import com.copilot.android.data.db.CopilotDatabase
 import com.copilot.android.data.db.MemoryDao
+import com.copilot.android.data.db.ToolStatDao
 import com.copilot.android.data.db.WorkflowDao
+import com.copilot.android.data.db.WorkflowRunDao
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -29,4 +33,16 @@ object DatabaseModule {
 
     @Provides
     fun provideAuditLogDao(db: CopilotDatabase): AuditLogDao = db.auditLogDao()
+
+    @Provides
+    fun provideChatSessionDao(db: CopilotDatabase): ChatSessionDao = db.chatSessionDao()
+
+    @Provides
+    fun provideChatMessageDao(db: CopilotDatabase): ChatMessageDao = db.chatMessageDao()
+
+    @Provides
+    fun provideWorkflowRunDao(db: CopilotDatabase): WorkflowRunDao = db.workflowRunDao()
+
+    @Provides
+    fun provideToolStatDao(db: CopilotDatabase): ToolStatDao = db.toolStatDao()
 }

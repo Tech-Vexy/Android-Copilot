@@ -37,7 +37,7 @@ data class NotificationSummary(
 )
 
 /** Where the inference for a response came from. */
-enum class InferenceSource { ON_DEVICE, CLOUD, UNAVAILABLE }
+enum class InferenceSource { CLOUD, UNAVAILABLE }
 
 /** Streamed agent response events. */
 sealed interface AgentEvent {

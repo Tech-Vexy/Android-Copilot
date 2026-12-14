@@ -12,8 +12,8 @@ import timber.log.Timber
  * [CopilotVoiceInteractionSessionService] and the main [CopilotService].
  *
  * Once the user selects Android Copilot under Settings → Apps → Default apps →
- * Digital assistant app, the system routes the assistant gestures here — the
- * same triggers Gemini Live uses: power-button long-press, fingerprint hold,
+ * Digital assistant app, the system routes assistant gestures here — including
+ * power-button long-press, fingerprint hold,
  * gesture-pill hold, and Home long-press.
  */
 @AndroidEntryPoint

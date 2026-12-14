@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.Flow
 
 /**
  * Abstraction over the inference backend. Implementations can be swapped
- * between full Firebase AI Logic hybrid, a fake for tests, etc.
+ * between a cloud provider client and a fake for tests.
  *
  * The [streamText] function emits partial tokens as they arrive. The last
  * emission in a successful stream is always a [InferenceResult.Complete].
@@ -42,27 +42,6 @@ interface InferenceEngine {
      */
     suspend fun describeImage(image: Bitmap, prompt: String): String? = null
 
-    /**
-     * Answer a query using Google Search grounding. Cloud backends only —
-     * on-device models cannot ground against the live web.
-     */
-    suspend fun googleSearch(query: String): InferenceResult =
-        InferenceResult.Failure("Search grounding is not supported by this backend")
-
-    /**
-     * Fetch and summarise the content of a web page via URL-context grounding.
-     * Cloud backends only.
-     */
-    suspend fun readUrl(url: String): InferenceResult =
-        InferenceResult.Failure("URL context is not supported by this backend")
-
-    /**
-     * Run a task through the Gemini code-execution tool (model writes and runs
-     * Python in Google's sandbox, iterating until it has an answer). Cloud
-     * backends only.
-     */
-    suspend fun executeCode(task: String): InferenceResult =
-        InferenceResult.Failure("Code execution is not supported by this backend")
 }
 
 sealed interface InferenceResult {

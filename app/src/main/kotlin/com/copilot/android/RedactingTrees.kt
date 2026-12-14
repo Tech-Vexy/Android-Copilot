@@ -14,18 +14,19 @@ class RedactingDebugTree : Timber.DebugTree() {
 }
 
 /**
- * Release tree — forwards logs and exceptions to Firebase Crashlytics with
- * PII redaction. No-ops safely when Firebase isn't configured (e.g. local
- * builds without google-services.json).
+ * Release tree — writes redacted logs to logcat. PII patterns are removed
+ * before anything reaches Android's log buffer.
  */
-class RedactingCrashTree : Timber.Tree() {
+class RedactingReleaseTree : Timber.Tree() {
     override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
-        runCatching {
-            val crashlytics = com.google.firebase.crashlytics.FirebaseCrashlytics.getInstance()
-            crashlytics.log("${tag ?: "app"}: ${message.redactPii()}")
-            if (t != null && priority >= android.util.Log.ERROR) {
-                crashlytics.recordException(t)
-            }
+        val safeTag = tag ?: "copilot"
+        val safeMessage = message.redactPii()
+        when {
+            t != null && priority >= android.util.Log.ERROR ->
+                android.util.Log.e(safeTag, safeMessage, t)
+            t != null && priority >= android.util.Log.WARN ->
+                android.util.Log.w(safeTag, safeMessage, t)
+            else -> android.util.Log.println(priority, safeTag, safeMessage)
         }
     }
 }

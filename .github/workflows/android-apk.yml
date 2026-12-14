@@ -31,68 +31,6 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Prepare Firebase config
-        id: firebase-config
-        env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-          GITHUB_EVENT_NAME: ${{ github.event_name }}
-        run: |
-          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          else
-            if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
-              echo "The GOOGLE_SERVICES_JSON repository secret is required for release builds." >&2
-              exit 1
-            fi
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            cat > app/google-services.json <<'JSON'
-          {
-            "project_info": {
-              "project_number": "000000000000",
-              "project_id": "android-copilot-placeholder",
-              "storage_bucket": "android-copilot-placeholder.appspot.com"
-            },
-            "client": [
-              {
-                "client_info": {
-                  "mobilesdk_app_id": "1:000000000000:android:0000000000000000000000",
-                  "android_client_info": {
-                    "package_name": "com.copilot.android"
-                  }
-                },
-                "oauth_client": [],
-                "api_key": [
-                  {
-                    "current_key": "PLACEHOLDER-API-KEY-REPLACE-BEFORE-RELEASE"
-                  }
-                ],
-                "services": {
-                  "appinvite_service": {
-                    "other_platform_oauth_client": []
-                  }
-                }
-              }
-            ],
-            "configuration_version": "1"
-          }
-          JSON
-          fi
-
-          python3 - <<'PY'
-          import json
-
-          with open("app/google-services.json", encoding="utf-8") as config_file:
-              config = json.load(config_file)
-
-          package_names = {
-              client.get("client_info", {}).get("android_client_info", {}).get("package_name")
-              for client in config.get("client", [])
-          }
-          if "com.copilot.android" not in package_names:
-              raise SystemExit("Firebase config does not contain package com.copilot.android")
-          PY
-
       - name: Prepare Android release signing
         id: android-signing
         if: github.event_name != 'pull_request'
@@ -130,7 +68,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Build ABI-specific release APKs
-        if: github.event_name != 'pull_request' && steps.firebase-config.outputs.configured == 'true' && steps.android-signing.outputs.configured == 'true'
+        if: github.event_name != 'pull_request' && steps.android-signing.outputs.configured == 'true'
         env:
           ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/android-copilot-release.jks
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -139,11 +77,11 @@ jobs:
         run: ./gradlew assembleRelease --stacktrace
 
       - name: Build ABI-specific debug APKs for pull requests without secrets
-        if: github.event_name == 'pull_request' || steps.firebase-config.outputs.configured == 'false' || steps.android-signing.outputs.configured == 'false'
+        if: github.event_name == 'pull_request' || steps.android-signing.outputs.configured != 'true'
         run: ./gradlew assembleDebug --stacktrace
 
       - name: Verify release APK signatures
-        if: github.event_name != 'pull_request' && steps.firebase-config.outputs.configured == 'true' && steps.android-signing.outputs.configured == 'true'
+        if: github.event_name != 'pull_request' && steps.android-signing.outputs.configured == 'true'
         shell: bash
         run: |
           shopt -s globstar nullglob
@@ -157,7 +95,7 @@ jobs:
           done
 
       - name: Verify debug APK signatures
-        if: github.event_name == 'pull_request' || steps.firebase-config.outputs.configured == 'false' || steps.android-signing.outputs.configured == 'false'
+        if: github.event_name == 'pull_request' || steps.android-signing.outputs.configured != 'true'
         shell: bash
         run: |
           shopt -s nullglob
@@ -171,7 +109,7 @@ jobs:
           done
 
       - name: Upload release APK artifacts
-        if: github.event_name != 'pull_request' && steps.firebase-config.outputs.configured == 'true' && steps.android-signing.outputs.configured == 'true'
+        if: github.event_name != 'pull_request' && steps.android-signing.outputs.configured == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: android-copilot-release-apks-${{ github.sha }}
@@ -179,7 +117,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload debug APK artifacts
-        if: github.event_name == 'pull_request' || steps.firebase-config.outputs.configured == 'false' || steps.android-signing.outputs.configured == 'false'
+        if: github.event_name == 'pull_request' || steps.android-signing.outputs.configured != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: android-copilot-debug-apks-${{ github.sha }}

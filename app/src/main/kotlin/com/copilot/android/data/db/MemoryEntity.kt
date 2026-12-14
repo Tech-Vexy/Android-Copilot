@@ -4,6 +4,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Delete
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
@@ -12,7 +13,10 @@ import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 /** A single persisted user fact / preference in the long-term memory store. */
-@Entity(tableName = "memories")
+@Entity(
+    tableName = "memories",
+    indices = [Index(value = ["category", "key"])],
+)
 data class MemoryEntity(
     @PrimaryKey val id: String,
     @ColumnInfo(name = "category") val category: String, // "contact_pref", "app_pref", "general"

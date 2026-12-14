@@ -7,6 +7,7 @@ import com.copilot.android.core.ChoiceOption
 import com.copilot.android.core.admin.DeviceAdminManager
 import com.copilot.android.core.Contact
 import com.copilot.android.core.RiskTier
+import com.copilot.android.core.telemetry.AgentTracing
 import com.copilot.android.data.db.AuditLogWriter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -82,6 +83,35 @@ class DeviceActionExecutor @Inject constructor(
      */
     suspend fun execute(toolName: String, args: Map<String, String>): ActionResult {
         val canonical = ALIASES[toolName] ?: toolName
+        return AgentTracing.span(
+            name = "execute_tool $canonical",
+            operation = "gen_ai.execute_tool",
+            data = mapOf(
+                "gen_ai.operation.name" to "execute_tool",
+                "gen_ai.tool.name" to canonical,
+                "gen_ai.tool.call.arguments" to
+                    AgentTracing.truncateForSpan(org.json.JSONObject(args).toString(), 1_000),
+                "tool.risk" to riskFor(canonical).name,
+            ),
+        ) { ctx ->
+            executeInternal(canonical, args).also { result ->
+                ctx.span?.let { span ->
+                    span.setData("tool.success", result is ActionResult.Success)
+                    span.setData(
+                        "gen_ai.tool.call.result",
+                        AgentTracing.truncateForSpan(
+                            when (result) {
+                                is ActionResult.Success -> result.message
+                                is ActionResult.Failure -> result.message
+                            },
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun executeInternal(canonical: String, args: Map<String, String>): ActionResult {
         val start = System.currentTimeMillis()
         val result = withContext(Dispatchers.IO) {
             try {
@@ -409,28 +439,6 @@ class DeviceActionExecutor @Inject constructor(
             ActionResult.Success(agent.summariseText(text, instruction))
         }
 
-        // Web grounding (Google Search + URL context)
-        "webSearch" -> {
-            val query = args["query"] ?: return ActionResult.Failure("Missing required arg: query")
-            val agent = contentAgent
-                ?: return ActionResult.Failure("Content agent is not available")
-            ActionResult.Success(agent.webSearch(query))
-        }
-        "readWebPage" -> {
-            val url = args["url"] ?: return ActionResult.Failure("Missing required arg: url")
-            val agent = contentAgent
-                ?: return ActionResult.Failure("Content agent is not available")
-            ActionResult.Success(agent.readWebPage(url))
-        }
-
-        // Integrations: code execution (cloud Python sandbox)
-        "executeCode" -> {
-            val task = args["task"] ?: return ActionResult.Failure("Missing required arg: task")
-            val agent = contentAgent
-                ?: return ActionResult.Failure("Content agent is not available")
-            ActionResult.Success(agent.executeCode(task))
-        }
-
         // Integrations: indexed file retrieval
         "fileIndexStatus" -> filesIndexManager?.indexStatus()?.let(ActionResult::Success)
             ?: ActionResult.Failure("File index is not available")
@@ -650,8 +658,6 @@ class DeviceActionExecutor @Inject constructor(
             putAll(SystemSettingsTools.TOOL_RISKS)
             putAll(ContactsCallsSmsTools.TOOL_RISKS)
             putAll(DeviceInfoTools.TOOL_RISKS)
-            put("webSearch", RiskTier.SAFE)
-            put("readWebPage", RiskTier.SAFE)
             put("play", RiskTier.SAFE)
             put("pause", RiskTier.SAFE)
             put("skipNext", RiskTier.SAFE)
@@ -689,7 +695,6 @@ class DeviceActionExecutor @Inject constructor(
             put("summariseText", RiskTier.SAFE)
 
             // Integrations
-            put("executeCode", RiskTier.SAFE)
             put("fileIndexStatus", RiskTier.SAFE)
             put("searchFiles", RiskTier.SAFE)
             put("readIndexedFile", RiskTier.SAFE)
