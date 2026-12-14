@@ -1,11 +1,20 @@
 package com.copilot.android.overlay.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -25,7 +34,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
@@ -65,6 +76,7 @@ fun OverlayRoot(
     val planProgress by viewModel.planProgress.collectAsState()
     val isListening by viewModel.isListening.collectAsState()
     val isVoiceCaptureListening by viewModel.isVoiceCaptureListening.collectAsState()
+    val isVoiceSessionActive by viewModel.isVoiceSessionActive.collectAsState()
     val isWakeWordListening by viewModel.isWakeWordListening.collectAsState()
     val isSpeaking by viewModel.isSpeaking.collectAsState()
     val isSending by viewModel.isSending.collectAsState()
@@ -132,7 +144,7 @@ fun OverlayRoot(
 
         if (!isExpanded) {
             CollapsedPill(
-                isListening = isListening,
+                isVoiceSessionActive = isVoiceSessionActive,
                 isVoiceCaptureListening = isVoiceCaptureListening,
                 isWakeWordListening = isWakeWordListening,
                 isSpeaking = isSpeaking,
@@ -147,7 +159,7 @@ fun OverlayRoot(
 
 @Composable
 private fun CollapsedPill(
-    isListening: Boolean,
+    isVoiceSessionActive: Boolean,
     isVoiceCaptureListening: Boolean,
     isWakeWordListening: Boolean,
     isSpeaking: Boolean,
@@ -156,63 +168,129 @@ private fun CollapsedPill(
     onDrag: (dx: Float, dy: Float) -> Unit,
     onTap: () -> Unit,
 ) {
-    val pillColor = when {
-        pendingCount > 0 -> MaterialTheme.colorScheme.error
-        isListening -> MaterialTheme.colorScheme.tertiary
-        isSpeaking -> MaterialTheme.colorScheme.secondary
-        isSending -> MaterialTheme.colorScheme.surfaceVariant
-        else -> MaterialTheme.colorScheme.primary
-    }
-    val contentColor = if (isSending) {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    } else {
-        Color.White
-    }
+    val pillColor by animateColorAsState(
+        targetValue = when {
+            pendingCount > 0 -> MaterialTheme.colorScheme.error
+            isSending -> MaterialTheme.colorScheme.tertiary
+            isSpeaking -> MaterialTheme.colorScheme.secondary
+            isVoiceSessionActive || isVoiceCaptureListening -> MaterialTheme.colorScheme.tertiary
+            else -> MaterialTheme.colorScheme.primary
+        },
+        animationSpec = tween(durationMillis = 220),
+        label = "orb color",
+    )
+    val isActive =
+        isVoiceSessionActive || isVoiceCaptureListening || isSpeaking || isSending || pendingCount > 0
+    val orbScale by animateFloatAsState(
+        targetValue = if (isActive) 1.04f else 1f,
+        animationSpec = tween(durationMillis = 180),
+        label = "orb scale",
+    )
 
-    FloatingActionButton(
-        onClick = onTap,
-        modifier = Modifier
-            .size(56.dp)
-            .semantics {
-                contentDescription = when {
-                    isVoiceCaptureListening -> "Stop voice command"
-                    isWakeWordListening -> "Listening for Hey Copilot"
-                    isSpeaking -> "Copilot is speaking"
-                    isSending -> "Copilot is thinking"
-                    else -> "Start voice command"
-                }
-            }
-            .pointerInput(Unit) {
-                detectDragGestures { _, dragAmount ->
-                    onDrag(dragAmount.x, dragAmount.y)
-                }
-            },
-        containerColor = pillColor,
-        contentColor = contentColor,
-        shape = CircleShape,
-        elevation = FloatingActionButtonDefaults.elevation(8.dp),
-    ) {
-        if (isListening || isSpeaking) {
-            WaveformAnimation(Modifier.size(28.dp), color = contentColor)
-        } else if (isSending) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(24.dp),
-                color = contentColor,
-                strokeWidth = 2.dp,
+    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(72.dp)) {
+        if (isActive) {
+            val pulseTransition = rememberInfiniteTransition(label = "orb pulse")
+            val pulseScale by pulseTransition.animateFloat(
+                initialValue = 0.88f,
+                targetValue = 1.1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1_100, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Restart,
+                ),
+                label = "orb pulse scale",
             )
-        } else {
-            Surface(
-                modifier = Modifier.size(40.dp),
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surface,
+            val pulseAlpha by pulseTransition.animateFloat(
+                initialValue = 0.34f,
+                targetValue = 0f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1_100, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Restart,
+                ),
+                label = "orb pulse alpha",
+            )
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .graphicsLayer {
+                        scaleX = pulseScale
+                        scaleY = pulseScale
+                        alpha = pulseAlpha
+                    }
+                    .border(1.5.dp, pillColor, CircleShape),
+            )
+        }
+
+        FloatingActionButton(
+            onClick = onTap,
+            modifier = Modifier
+                .size(60.dp)
+                .graphicsLayer {
+                    scaleX = orbScale
+                    scaleY = orbScale
+                }
+                .semantics {
+                    contentDescription = when {
+                        pendingCount > 0 -> "Review pending actions"
+                        isSending -> "Copilot is thinking"
+                        isVoiceCaptureListening || isVoiceSessionActive -> "Stop voice command"
+                        isSpeaking -> "Copilot is speaking"
+                        isWakeWordListening -> "Listening for Hey Copilot"
+                        else -> "Start voice command"
+                    }
+                }
+                .pointerInput(onDrag) {
+                    detectDragGestures { _, dragAmount ->
+                        onDrag(dragAmount.x, dragAmount.y)
+                    }
+                },
+            containerColor = Color.Transparent,
+            contentColor = Color.White,
+            shape = CircleShape,
+            elevation = FloatingActionButtonDefaults.elevation(6.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                pillColor.copy(alpha = 0.84f),
+                                pillColor.copy(alpha = 0.64f),
+                                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.76f),
+                            ),
+                        ),
+                    )
+                    .border(1.dp, Color.White.copy(alpha = 0.68f), CircleShape),
+                contentAlignment = Alignment.Center,
             ) {
-                Image(
-                    painter = painterResource(R.drawable.ic_android_robot),
-                    contentDescription = null,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(4.dp),
-                )
+                when {
+                    isSending -> {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(24.dp),
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                        )
+                    }
+                    isVoiceCaptureListening || isVoiceSessionActive || isSpeaking -> {
+                        WaveformAnimation(Modifier.size(28.dp), color = Color.White)
+                    }
+                    else -> {
+                        Surface(
+                            modifier = Modifier.size(38.dp),
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.82f),
+                        ) {
+                            Image(
+                                painter = painterResource(R.drawable.ic_android_robot),
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(4.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -715,8 +793,6 @@ private fun PendingChoiceCard(
 @Composable
 private fun InferenceSourceBadge(source: InferenceSource) {
     val (label, color) = when (source) {
-        InferenceSource.ON_DEVICE ->
-            "On-device" to MaterialTheme.colorScheme.tertiary
         InferenceSource.CLOUD ->
             "Cloud" to MaterialTheme.colorScheme.secondary
         InferenceSource.UNAVAILABLE ->

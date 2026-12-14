@@ -33,7 +33,7 @@ class WorkflowTriggerWorker @AssistedInject constructor(
         }
 
         Timber.i("Scheduled trigger firing for workflow '%s'", entity.name)
-        val results = workflowAgent.executeWorkflow(entity)
+        val results = workflowAgent.executeWorkflow(entity, WorkflowAgent.TRIGGER_SCHEDULED)
         val failures = results.filterIsInstance<StepResult.Failure>()
         Timber.i(
             "Scheduled workflow '%s' finished: %d/%d steps ok",

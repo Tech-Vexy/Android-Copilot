@@ -155,22 +155,6 @@ class AgentRunnerTest {
         assertEquals(0, actionEngine.streamCalls)
     }
 
-    @Test
-    fun `inference engine failure emits AgentEvent Error`() = runTest {
-        val failingEngine = com.copilot.android.core.inference.FailingOnDeviceFake("ok")
-        val failRunner = AgentRunner(
-            inferenceEngine = failingEngine,
-            contextProvider = contextProvider,
-            sessionRepository = sessionRepo,
-            preferences = preferences,
-            actionExecutor = actionExecutor,
-            memoryAgent = memoryAgent,
-            workflowAgent = workflowAgent,
-        )
-        val events = failRunner.sendMessage("test").toList()
-        // FailingOnDeviceFake succeeds (returns CLOUD result), not an error
-        assertTrue(events.any { it is AgentEvent.ResponseComplete })
-    }
 
     // ------------------------------------------------------------------
     // ACTION line extraction & tool dispatch
@@ -533,13 +517,13 @@ private class ScriptedAgentInferenceEngine(
     val userPrompts = mutableListOf<String>()
 
     override suspend fun generateText(systemPrompt: String, userPrompt: String): InferenceResult =
-        InferenceResult.Complete(responses.first(), InferenceSource.ON_DEVICE)
+        InferenceResult.Complete(responses.first(), InferenceSource.CLOUD)
 
     override fun streamText(systemPrompt: String, userPrompt: String): Flow<InferenceResult> = flow {
         val index = streamCalls++
         userPrompts += userPrompt
         val response = responses.getOrElse(index) { responses.last() }
         emit(InferenceResult.Partial(response))
-        emit(InferenceResult.Complete(response, InferenceSource.ON_DEVICE))
+        emit(InferenceResult.Complete(response, InferenceSource.CLOUD))
     }
 }

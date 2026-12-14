@@ -8,6 +8,7 @@ import com.copilot.android.core.InferenceSource
 import com.copilot.android.core.inference.InferenceEngine
 import com.copilot.android.core.inference.InferenceResult
 import dagger.hilt.android.lifecycle.HiltViewModel
+import io.sentry.Sentry
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -38,6 +39,14 @@ class DebugViewModel @Inject constructor(
             .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     fun clearAuditLog() = viewModelScope.launch { auditLogDao.clear() }
+
+    /** Sends an identifiable test exception through the app's Sentry init. */
+    fun sendTestError() {
+        val eventId = Sentry.captureException(
+            RuntimeException("Sentry test error ${System.currentTimeMillis()}")
+        )
+        _results.value = _results.value + "[Sentry] Test error sent (event $eventId)"
+    }
 
     /** Per-tool call stats, sorted by most recent use. Empty until tools run. */
     val toolStats: StateFlow<List<ToolTelemetry.ToolStat>> = toolTelemetry.stats

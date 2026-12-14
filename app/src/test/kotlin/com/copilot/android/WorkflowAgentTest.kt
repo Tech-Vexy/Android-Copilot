@@ -7,6 +7,8 @@ import com.copilot.android.agent.device.MediaNotificationTools
 import com.copilot.android.agent.device.SystemSettingsTools
 import com.copilot.android.data.db.WorkflowDao
 import com.copilot.android.data.db.WorkflowEntity
+import com.copilot.android.data.db.WorkflowRunDao
+import com.copilot.android.data.db.WorkflowRunEntity
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -119,6 +121,41 @@ class WorkflowAgentTest {
         assertEquals(2, results.size)
         assertTrue(results.all { it is StepResult.Success })
         coVerify { workflowDao.recordRun("test-id", any()) }
+    }
+
+    @Test
+    fun `executeWorkflow records a workflow_runs row with trigger source`() = runTest {
+        val runDao = mockk<WorkflowRunDao> {
+            coEvery { insert(any()) } returns Unit
+        }
+        val agentWithRuns = WorkflowAgent(
+            workflowDao,
+            DeviceActionExecutor(systemSettingsTools, contactsTools, mediaTools),
+            workflowRunDao = runDao,
+        )
+        val steps = listOf(
+            WorkflowAgent.WorkflowStep("mediaPlay", emptyMap(), "Play music"),
+        )
+        val entity = WorkflowEntity(
+            id = "run-id",
+            name = "Tracked",
+            triggerPhrase = "tracked",
+            stepsJson = Json.encodeToString(
+                ListSerializer(WorkflowAgent.WorkflowStep.serializer()), steps
+            ),
+        )
+
+        agentWithRuns.executeWorkflow(entity, WorkflowAgent.TRIGGER_SCHEDULED)
+
+        coVerify {
+            runDao.insert(match<WorkflowRunEntity> {
+                it.workflowId == "run-id" &&
+                    it.triggerSource == "scheduled" &&
+                    it.status == "success" &&
+                    it.stepsTotal == 1 &&
+                    it.stepsSucceeded == 1
+            })
+        }
     }
 
     @Test

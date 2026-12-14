@@ -70,8 +70,7 @@ fun DebugScreen(
         ) {
             lastSource?.let { source ->
                 val (label, color) = when (source) {
-                    InferenceSource.ON_DEVICE -> "✓ Served from Gemini Nano (on-device)" to MaterialTheme.colorScheme.tertiary
-                    InferenceSource.CLOUD -> "☁ Served from cloud Gemini" to MaterialTheme.colorScheme.secondary
+                    InferenceSource.CLOUD -> "☁ Served by configured cloud provider" to MaterialTheme.colorScheme.secondary
                     InferenceSource.UNAVAILABLE -> "✗ Inference unavailable" to MaterialTheme.colorScheme.error
                 }
                 Text(label, color = color, style = MaterialTheme.typography.labelSmall)
@@ -195,6 +194,12 @@ fun DebugScreen(
                             )
                         }
                     }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = viewModel::sendTestError) {
+                    Text("Send Sentry test error")
                 }
             }
 

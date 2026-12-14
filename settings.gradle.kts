@@ -11,6 +11,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // Vendored DaVoice SDK artifacts (AARs fetched via Git LFS batch API)
+        maven { url = uri("$rootDir/libs") }
     }
 }
 

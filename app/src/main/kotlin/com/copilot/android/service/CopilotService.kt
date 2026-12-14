@@ -13,9 +13,9 @@ import androidx.core.app.ServiceCompat
 import com.copilot.android.CopilotApplication
 import com.copilot.android.R
 import com.copilot.android.core.context.DeviceContextProvider
+import com.copilot.android.davoice.DavoiceVoiceManager
 import com.copilot.android.overlay.OverlayManager
 import com.copilot.android.ui.MainActivity
-import com.copilot.android.voice.WakeWordDetector
 import dagger.hilt.android.AndroidEntryPoint
 import timber.log.Timber
 import javax.inject.Inject
@@ -25,7 +25,7 @@ import javax.inject.Inject
  *  - Shows a sticky notification to satisfy Android foreground service rules
  *  - Hosts [OverlayManager] which renders the floating Compose bubble
  *  - Starts [DeviceContextProvider] broadcast receivers
- *  - Hosts the wake word detection coroutine (via [WakeWordDetector])
+ *  - Hosts the DaVoice wake word + voice pipeline (via [DavoiceVoiceManager])
  *
  * Started by [BootReceiver] on boot and by [MainActivity] on first launch.
  */
@@ -39,7 +39,7 @@ class CopilotService : Service() {
     lateinit var contextProvider: DeviceContextProvider
 
     @Inject
-    lateinit var wakeWordDetector: WakeWordDetector
+    lateinit var davoiceVoiceManager: DavoiceVoiceManager
 
     @Inject
     lateinit var confirmationNotifier: ConfirmationNotifier
@@ -50,7 +50,7 @@ class CopilotService : Service() {
         startForegroundCompat()
         contextProvider.start()
         overlayManager.attach(windowToken = null)
-        wakeWordDetector.start()
+        davoiceVoiceManager.ensureReady()
         confirmationNotifier.start()
     }
 
@@ -63,7 +63,7 @@ class CopilotService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 overlayManager.detach()
-                wakeWordDetector.stop()
+                davoiceVoiceManager.stopAll()
                 confirmationNotifier.stop()
                 contextProvider.stop()
                 stopSelf()
@@ -78,7 +78,7 @@ class CopilotService : Service() {
 
     override fun onDestroy() {
         overlayManager.detach()
-        wakeWordDetector.stop()
+        davoiceVoiceManager.stopAll()
         confirmationNotifier.stop()
         contextProvider.stop()
         super.onDestroy()

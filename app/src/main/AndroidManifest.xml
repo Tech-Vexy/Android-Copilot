@@ -31,14 +31,12 @@
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
 
     <!-- System settings -->
-    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-    <uses-permission android:name="android.permission.BLUETOOTH" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS"
-        tools:ignore="ProtectedPermissions" />
-    <uses-permission android:name="android.permission.CHANGE_CONFIGURATION"
         tools:ignore="ProtectedPermissions" />
 
     <!-- Foreground service types -->
@@ -82,6 +80,12 @@
         android:theme="@style/Theme.AndroidCopilot"
         tools:targetApi="34">
 
+        <!-- Sentry is initialised manually in CopilotApplication so the DSN
+             can come from BuildConfig (env at build time). -->
+        <meta-data
+            android:name="io.sentry.auto-init"
+            android:value="false" />
+
         <!-- ======================================================
              MAIN ENTRY ACTIVITY
              ====================================================== -->
@@ -115,7 +119,7 @@
 
         <!-- ======================================================
              DIGITAL ASSISTANT ROLE (power button, fingerprint,
-             gesture-pill hold, Home long-press — like Gemini Live)
+             gesture-pill hold, Home long-press — like a system assistant)
              ====================================================== -->
         <service
             android:name=".service.CopilotVoiceInteractionService"

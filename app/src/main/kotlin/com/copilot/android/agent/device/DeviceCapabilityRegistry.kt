@@ -112,11 +112,6 @@ class DeviceCapabilityRegistry @Inject constructor(
             ),
         ),
         CapabilityGroup(
-            id = "device.web",
-            description = "Web search and page reading",
-            tools = setOf("webSearch", "readWebPage"),
-        ),
-        CapabilityGroup(
             id = "device.shizuku",
             description = "Privileged shell-level diagnostics via Shizuku (requires Shizuku app running)",
             tools = setOf(
@@ -131,11 +126,6 @@ class DeviceCapabilityRegistry @Inject constructor(
             id = "device.copilot",
             description = "Copilot service lifecycle",
             tools = setOf("startCopilotService", "stopCopilotService"),
-        ),
-        CapabilityGroup(
-            id = "assistant.code",
-            description = "Cloud Python sandbox for calculations and data processing",
-            tools = setOf("executeCode"),
         ),
         CapabilityGroup(
             id = "assistant.files",

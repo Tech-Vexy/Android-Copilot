@@ -5,12 +5,14 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.os.Build
 import com.copilot.android.agent.device.UndoJournal
+import com.copilot.android.agent.orchestrator.SessionRepository
 import com.copilot.android.agent.workflow.WorkflowScheduler
 import com.copilot.android.core.security.SensitiveAppGuard
 import com.copilot.android.core.shizuku.ShizukuManager
 import com.copilot.android.data.db.WorkflowDao
 import com.copilot.android.data.prefs.CopilotPreferences
 import dagger.hilt.android.HiltAndroidApp
+import io.sentry.android.core.SentryAndroid
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -33,16 +35,32 @@ class CopilotApplication : Application() {
     @Inject
     lateinit var workflowScheduler: WorkflowScheduler
 
+    @Inject
+    lateinit var sessionRepository: SessionRepository
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override fun onCreate() {
         super.onCreate()
+        initSentry()
         initTimber()
         createNotificationChannels()
         shizukuManager.initialise()
         syncProtectedPackages()
         rescheduleWorkflows()
         UndoJournal.attach(applicationContext)
+        importLegacySessions()
+    }
+
+    /** Migrates pre-Room JSON session files into the chat tables once. */
+    private fun importLegacySessions() {
+        appScope.launch {
+            runCatching {
+                sessionRepository.importLegacySessions(
+                    java.io.File(filesDir, "sessions")
+                )
+            }.onFailure { Timber.w(it, "Failed to import legacy chat sessions") }
+        }
     }
 
     /** Re-arms daily workflow schedules so they survive process restarts. */
@@ -53,11 +71,31 @@ class CopilotApplication : Application() {
         }
     }
 
+    /**
+     * Crash reporting + performance tracing. Disabled entirely when no
+     * SENTRY_DSN was provided at build time; auto-init is off in the manifest
+     * so this is the single init point.
+     */
+    private fun initSentry() {
+        val dsn = BuildConfig.SENTRY_DSN
+        if (dsn.isBlank()) return
+        val environment = if (BuildConfig.DEBUG) "debug" else "release"
+        SentryAndroid.init(this) { options ->
+            options.dsn = dsn
+            options.environment = environment
+            options.release = "android-copilot@${BuildConfig.VERSION_NAME}+${BuildConfig.VERSION_CODE}"
+            // Sample every trace locally; keep production volume low.
+            options.tracesSampleRate = if (BuildConfig.DEBUG) 1.0 else 0.1
+            options.isSendDefaultPii = false
+        }
+        Timber.i("Sentry initialised (environment=%s)", environment)
+    }
+
     private fun initTimber() {
         if (BuildConfig.DEBUG) {
             Timber.plant(RedactingDebugTree())
         } else {
-            Timber.plant(RedactingCrashTree())
+            Timber.plant(RedactingReleaseTree())
         }
     }
 

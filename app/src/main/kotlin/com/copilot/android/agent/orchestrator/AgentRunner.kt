@@ -17,6 +17,7 @@ import com.copilot.android.core.RiskTier
 import com.copilot.android.core.context.ContextFormattingUtil
 import com.copilot.android.core.context.DeviceContextProvider
 import com.copilot.android.core.context.DeviceContextSnapshot
+import com.copilot.android.core.telemetry.AgentTracing
 import com.copilot.android.core.inference.InferenceEngine
 import com.copilot.android.core.inference.InferenceResult
 import com.copilot.android.core.inference.ModelToolCall
@@ -31,7 +32,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeoutOrNull
@@ -122,7 +123,7 @@ class AgentRunner @Inject constructor(
     /**
      * Current session id for persistence. [sessionIdDeferred] only gates the
      * one-time restore; after that the live [sessionId] property is the source
-     * of truth so [startNewSession] actually redirects saves to the new file.
+     * of truth so [startNewSession] actually redirects saves to the new session.
      */
     private suspend fun currentSessionId(): String {
         sessionIdDeferred.await()
@@ -138,7 +139,7 @@ class AgentRunner @Inject constructor(
      * resolved without a new inference call; on approval the observe–act loop
      * resumes from the refreshed device state.
      */
-    fun sendMessage(userText: String): Flow<AgentEvent> = flow {
+    fun sendMessage(userText: String): Flow<AgentEvent> = channelFlow {
         val sid = currentSessionId()
 
         // Per-app pause: the user can silence Copilot entirely while a
@@ -149,9 +150,9 @@ class AgentRunner @Inject constructor(
         ) {
             Timber.i("Message ignored — Copilot paused in %s", foregroundPkg)
             val pausedMsg = "Copilot is paused in this app."
-            emit(AgentEvent.Token(pausedMsg))
-            emit(AgentEvent.ResponseComplete(pausedMsg, InferenceSource.ON_DEVICE))
-            return@flow
+            send(AgentEvent.Token(pausedMsg))
+            send(AgentEvent.ResponseComplete(pausedMsg, InferenceSource.UNAVAILABLE))
+            return@channelFlow
         }
 
         // Expire pending confirmations/choices older than the TTL.
@@ -188,24 +189,24 @@ class AgentRunner @Inject constructor(
             when {
                 AFFIRMATIVE_REGEX.matches(userText.trim()) -> {
                     persistExchange(userText, "", sid, includeAgent = false)
-                    confirmAction(action.id).collect { emit(it) }
-                    return@flow
+                    confirmAction(action.id).collect { send(it) }
+                    return@channelFlow
                 }
                 NEGATIVE_REGEX.matches(userText.trim()) -> {
                     pendingActionsMap.remove(action.id)
                     pendingResumes.remove(action.id)
                     _pendingActions.value = pendingActionsMap.values.toList()
                     persistExchange(userText, "❌ Cancelled: ${action.title}", sid)
-                    emit(AgentEvent.Token("❌ Cancelled.\n"))
-                    emit(AgentEvent.ResponseComplete("❌ Cancelled.", InferenceSource.ON_DEVICE))
-                    return@flow
+                    send(AgentEvent.Token("❌ Cancelled.\n"))
+                    send(AgentEvent.ResponseComplete("❌ Cancelled.", InferenceSource.UNAVAILABLE))
+                    return@channelFlow
                 }
             }
         }
 
         if (!sendMutex.tryLock()) {
-            emit(AgentEvent.Error("Copilot is still processing your previous message — please wait."))
-            return@flow
+            send(AgentEvent.Error("Copilot is still processing your previous message — please wait."))
+            return@channelFlow
         }
 
         try {
@@ -223,16 +224,16 @@ class AgentRunner @Inject constructor(
                 if (match != null) {
                     Timber.i("Resolved pending choice %s via text match: %s", choiceId, match.id)
                     persistExchange(userText, "", sid, includeAgent = false)
-                    selectChoiceInner(choiceId, match.id) { emit(it) }
-                    return@flow
+                    selectChoiceInner(choiceId, match.id) { send(it) }
+                    return@channelFlow
                 }
             }
 
             // --- Workflow trigger match: auto-offer saved workflows ---------
             val triggerMatch = workflowAgent.matchTrigger(userText)
             if (triggerMatch != null) {
-                offerWorkflowTrigger(triggerMatch, userText, sid) { emit(it) }
-                return@flow
+                offerWorkflowTrigger(triggerMatch, userText, sid) { send(it) }
+                return@channelFlow
             }
 
             val useComputerUseModel = isComputerUseRequest(userText)
@@ -247,9 +248,9 @@ class AgentRunner @Inject constructor(
                 firstPrompt = contextualPrompt,
                 useComputerUseModel = useComputerUseModel,
                 priorNotes = emptyList(),
-            ) { emit(it) }
+            ) { send(it) }
             persistExchange(userText, turn.fullText, sid, includeAgent = turn.fullText.isNotBlank())
-            emit(AgentEvent.ResponseComplete(turn.fullText, turn.source))
+            send(AgentEvent.ResponseComplete(turn.fullText, turn.source))
 
             // Periodic long-term memory distillation
             exchangesSinceDistill++
@@ -309,6 +310,36 @@ class AgentRunner @Inject constructor(
      * same memory snapshot rather than querying the DB on every step.
      */
     private suspend fun runAgentTurn(
+        userText: String,
+        firstPrompt: String,
+        useComputerUseModel: Boolean,
+        priorNotes: List<String>,
+        priorAttempts: Set<ActionAttemptKey> = emptySet(),
+        systemPromptOverride: String? = null,
+        emit: suspend (AgentEvent) -> Unit,
+    ): AgentTurnResult {
+        val sid = runCatching { currentSessionId() }.getOrNull()
+        return AgentTracing.trace(
+            name = "invoke_agent Copilot",
+            operation = "gen_ai.invoke_agent",
+            conversationId = sid,
+            agentName = "Copilot",
+            data = mapOf(
+                "gen_ai.operation.name" to "invoke_agent",
+                "gen_ai.pipeline.name" to "copilot-agent",
+                "agent.computer_use" to useComputerUseModel,
+            ),
+        ) { ctx ->
+            runAgentTurnInternal(
+                userText, firstPrompt, useComputerUseModel, priorNotes,
+                priorAttempts, systemPromptOverride, emit,
+            ).also { result ->
+                ctx.span?.setData("agent.failed", result.failed)
+            }
+        }
+    }
+
+    private suspend fun runAgentTurnInternal(
         userText: String,
         firstPrompt: String,
         useComputerUseModel: Boolean,
@@ -796,13 +827,13 @@ class AgentRunner @Inject constructor(
     // -----------------------------------------------------------------------
 
     /** Called by the UI when the user approves a pending action. Returns a cold Flow. */
-    fun confirmAction(actionId: String): Flow<AgentEvent> = flow {
+    fun confirmAction(actionId: String): Flow<AgentEvent> = channelFlow {
         if (!sendMutex.tryLock()) {
-            emit(AgentEvent.Error("Copilot is still processing your previous message — please wait."))
-            return@flow
+            send(AgentEvent.Error("Copilot is still processing your previous message — please wait."))
+            return@channelFlow
         }
         try {
-            confirmActionInner(actionId) { emit(it) }
+            confirmActionInner(actionId) { send(it) }
         } finally {
             sendMutex.unlock()
         }
@@ -863,13 +894,13 @@ class AgentRunner @Inject constructor(
     }
 
     /** Called by the UI when the user picks a disambiguation option. Returns a cold Flow. */
-    fun selectChoice(choiceId: String, optionId: String): Flow<AgentEvent> = flow {
+    fun selectChoice(choiceId: String, optionId: String): Flow<AgentEvent> = channelFlow {
         if (!sendMutex.tryLock()) {
-            emit(AgentEvent.Error("Copilot is still processing your previous message — please wait."))
-            return@flow
+            send(AgentEvent.Error("Copilot is still processing your previous message — please wait."))
+            return@channelFlow
         }
         try {
-            selectChoiceInner(choiceId, optionId) { emit(it) }
+            selectChoiceInner(choiceId, optionId) { send(it) }
         } finally {
             sendMutex.unlock()
         }
@@ -1068,7 +1099,7 @@ class AgentRunner @Inject constructor(
         startNewSession()
         scope.launch {
             runCatching { sessionRepository.deleteAllSessions() }
-                .onFailure { Timber.w(it, "Failed to delete session files") }
+                .onFailure { Timber.w(it, "Failed to delete chat history") }
         }
         Timber.i("Chat history cleared")
     }
@@ -1252,8 +1283,6 @@ Capabilities:
 - Describe what's on screen
 - Save, record and replay named device workflows
 - Remember user preferences and habits (explicit rememberFact/forgetFact tools)
-- Search the web and read web pages (Google Search grounding)
-- Run Python code in a cloud sandbox for calculations and data tasks (executeCode)
 - Search and read files inside the user's indexed folder (searchFiles/readIndexedFile)
 - Manage Google Calendar, Gmail, Docs, Sheets and Slides, and search YouTube
   when a Google account is connected in Settings
@@ -1289,10 +1318,7 @@ Behaviour rules:
 - Use rememberFact when the user explicitly asks you to remember something;
   use forgetFact to remove memories
 - Use undoLast when the user asks to undo or revert the last reversible change
-- Use webSearch for current events, prices, weather, or facts that may be
-  outdated; use readWebPage when the user gives a specific URL
-- Use executeCode for precise math, unit conversions, data processing or
-  anything easier verified in code
+- Do not claim to search the live web or run code; those tools are not configured
 - For questions about the user's files, use searchFiles then readIndexedFile;
   if no folder is indexed, tell the user to pick one in Settings
 - Google Workspace tools (googleCalendar*, gmail*, googleDocs*, googleSheets*,

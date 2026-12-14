@@ -27,14 +27,11 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
-import com.copilot.android.agent.orchestrator.AgentRunner
-import com.copilot.android.core.tts.TtsManager
 import com.copilot.android.data.prefs.CopilotPreferences
+import com.copilot.android.davoice.DavoiceVoiceManager
 import com.copilot.android.ui.theme.AndroidCopilotTheme
 import com.copilot.android.overlay.ui.OverlayRoot
 import com.copilot.android.overlay.ui.OverlayViewModel
-import com.copilot.android.voice.VoiceInputManager
-import com.copilot.android.voice.WakeWordDetector
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,10 +59,7 @@ import kotlin.math.roundToInt
 class OverlayManager @Inject constructor(
     @ApplicationContext private val context: Context,
     private val preferences: CopilotPreferences,
-    private val agentRunner: AgentRunner,
-    private val voiceInputManager: VoiceInputManager,
-    private val wakeWordDetector: WakeWordDetector,
-    private val ttsManager: TtsManager,
+    private val davoiceVoiceManager: DavoiceVoiceManager,
 ) : LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
 
     // -----------------------------------------------------------------------
@@ -87,7 +81,7 @@ class OverlayManager @Inject constructor(
 
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T =
-            OverlayViewModel(agentRunner, voiceInputManager, wakeWordDetector, ttsManager, preferences) as T
+            OverlayViewModel(davoiceVoiceManager, preferences) as T
     }
 
     // -----------------------------------------------------------------------

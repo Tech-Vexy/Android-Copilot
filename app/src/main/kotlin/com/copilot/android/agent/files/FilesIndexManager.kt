@@ -31,7 +31,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * On-device file retrieval (the Android equivalent of ADK's FilesRetrieval).
+ * On-device file retrieval for the user-selected document folder.
  *
  * The user picks a folder once via the Android folder picker (SAF); the
  * persistable URI permission is stored and every text-like file inside is

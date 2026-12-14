@@ -1,15 +1,15 @@
 package com.copilot.android.core.inference
 
-import com.google.firebase.ai.type.FunctionDeclaration
-import com.google.firebase.ai.type.Schema
+import ai.koog.agents.core.tools.ToolDescriptor
+import ai.koog.agents.core.tools.ToolParameterDescriptor
+import ai.koog.agents.core.tools.ToolParameterType
 
 /**
  * Structured tool-calling schemas for every device agent tool.
  *
- * These declarations are registered with the Gemini models so the model can
- * request actions via typed function calls instead of fragile `ACTION:{...}`
- * prompt parsing. The text-based ACTION format remains as a fallback for
- * backends that cannot emit function calls (e.g. older on-device models).
+ * These declarations are registered with the OpenAI-compatible client so the
+ * model can request actions via typed function calls instead of fragile
+ * `ACTION:{...}` prompt parsing. The text-based ACTION format remains a fallback.
  *
  * Parameter schemas intentionally stay permissive (mostly strings) because
  * [com.copilot.android.agent.device.DeviceActionExecutor] already parses and
@@ -18,7 +18,7 @@ import com.google.firebase.ai.type.Schema
 object AgentToolDeclarations {
 
     /** All agent-facing function declarations, in prompt order. */
-    val declarations: List<FunctionDeclaration> = listOf(
+    val declarations: List<ToolDescriptor> = listOf(
         // ---- System settings ----
         fn("setWifi", "Turn Wi-Fi on or off (opens system panel on modern Android).",
             "enabled" to Schema.boolean("true to enable, false to disable"), required = setOf("enabled")),
@@ -115,16 +115,6 @@ object AgentToolDeclarations {
             "text" to Schema.string("Text to process"),
             "instruction" to Schema.string("How to process it, e.g. 'Summarise in 3 bullets'"),
             required = setOf("text")),
-
-        // ---- Web grounding ----
-        fn("webSearch", "Search the web for current information.",
-            "query" to Schema.string("Search query"), required = setOf("query")),
-        fn("readWebPage", "Fetch and summarise a web page by URL.",
-            "url" to Schema.string("http(s) URL to read"), required = setOf("url")),
-
-        // ---- Integrations: code execution ----
-        fn("executeCode", "Run Python code in a cloud sandbox to compute, verify or transform data. Use for math, conversions, data processing or anything easier in code.",
-            "task" to Schema.string("What to compute or produce"), required = setOf("task")),
 
         // ---- Integrations: indexed file retrieval ----
         fn("fileIndexStatus", "Report which folder is indexed for file search and how many files it contains.", required = emptySet()),
@@ -300,16 +290,30 @@ object AgentToolDeclarations {
     private fun fn(
         name: String,
         description: String,
-        vararg params: Pair<String, Schema>,
+        vararg params: Pair<String, ParameterSchema>,
         required: Set<String> = emptySet(),
-    ): FunctionDeclaration {
-        val paramMap = params.toMap()
-        val optional = paramMap.keys - required
-        return FunctionDeclaration(
+    ): ToolDescriptor {
+        val descriptors = params.map { (paramName, schema) ->
+            ToolParameterDescriptor(paramName, schema.description, schema.type)
+        }
+        return ToolDescriptor(
             name = name,
             description = description,
-            parameters = paramMap,
-            optionalParameters = optional.toList(),
+            requiredParameters = descriptors.filter { it.name in required },
+            optionalParameters = descriptors.filterNot { it.name in required },
         )
     }
+}
+
+private data class ParameterSchema(
+    val description: String,
+    val type: ToolParameterType,
+)
+
+private object Schema {
+    fun string(description: String) = ParameterSchema(description, ToolParameterType.String)
+    fun integer(description: String) = ParameterSchema(description, ToolParameterType.Integer)
+    fun boolean(description: String) = ParameterSchema(description, ToolParameterType.Boolean)
+    fun enumeration(values: List<String>, description: String) =
+        ParameterSchema(description, ToolParameterType.Enum(values.toTypedArray()))
 }

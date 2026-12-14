@@ -1,6 +1,9 @@
 package com.copilot.android.data.prefs
 
 import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -10,14 +13,21 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.copilot.android.core.inference.OpenAIProviderConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import javax.inject.Inject
 import javax.inject.Singleton
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore("copilot_prefs")
+private const val OPENAI_API_KEY_ALIAS = "android_copilot_openai_api_key"
 
 /** Manages all persistent user settings and onboarding state via DataStore. */
 @Singleton
@@ -46,6 +56,11 @@ class CopilotPreferences @Inject constructor(
         val GOOGLE_ACCESS_TOKEN = stringPreferencesKey("google_access_token")
         val GOOGLE_REFRESH_TOKEN = stringPreferencesKey("google_refresh_token")
         val GOOGLE_TOKEN_EXPIRY = longPreferencesKey("google_token_expiry_epoch_sec")
+        val OPENAI_BASE_URL = stringPreferencesKey("openai_base_url")
+        val OPENAI_MODEL = stringPreferencesKey("openai_model")
+        val OPENAI_CHAT_MODELS = stringPreferencesKey("openai_chat_models")
+        val OPENAI_DECISION_MODEL = stringPreferencesKey("openai_decision_model")
+        val OPENAI_API_KEY = stringPreferencesKey("openai_api_key_encrypted")
         val INDEXED_FOLDER_URI = stringPreferencesKey("indexed_folder_uri")
         val INDEXED_FOLDER_NAME = stringPreferencesKey("indexed_folder_name")
         val INDEXED_FILE_COUNT = intPreferencesKey("indexed_file_count")
@@ -75,6 +90,29 @@ class CopilotPreferences @Inject constructor(
     }
     val googleAccountEmail: Flow<String?> = store.data.map { it[Keys.GOOGLE_ACCOUNT_EMAIL] }
     val googleRefreshToken: Flow<String?> = store.data.map { it[Keys.GOOGLE_REFRESH_TOKEN] }
+    val openAiBaseUrl: Flow<String> = store.data.map {
+        it[Keys.OPENAI_BASE_URL] ?: OpenAIProviderConfig.DEFAULT_BASE_URL
+    }
+    val openAiModel: Flow<String> = store.data.map {
+        it[Keys.OPENAI_MODEL] ?: OpenAIProviderConfig.DEFAULT_MODEL
+    }
+    /** Ordered fallback list of chat models (comma-separated in prefs). */
+    val openAiChatModels: Flow<List<String>> = store.data.map {
+        it[Keys.OPENAI_CHAT_MODELS]
+            ?.split(',')
+            ?.map(String::trim)
+            ?.filter(String::isNotEmpty)
+            ?.takeIf { it.isNotEmpty() }
+            ?: OpenAIProviderConfig.DEFAULT_CHAT_MODELS
+    }
+    /** Model used for non-streaming decision tasks (memory distillation, content tools). */
+    val openAiDecisionModel: Flow<String> = store.data.map {
+        it[Keys.OPENAI_DECISION_MODEL]?.trim()?.takeIf(String::isNotEmpty)
+            ?: OpenAIProviderConfig.DEFAULT_DECISION_MODEL
+    }
+    val hasOpenAiApiKey: Flow<Boolean> = store.data.map {
+        !it[Keys.OPENAI_API_KEY].isNullOrBlank()
+    }
     val indexedFolderUri: Flow<String?> = store.data.map { it[Keys.INDEXED_FOLDER_URI] }
     val indexedFolderName: Flow<String?> = store.data.map { it[Keys.INDEXED_FOLDER_NAME] }
     val indexedFileCount: Flow<Int> = store.data.map { it[Keys.INDEXED_FILE_COUNT] ?: 0 }
@@ -91,6 +129,31 @@ class CopilotPreferences @Inject constructor(
     suspend fun setOverlayIdleTimeoutSec(value: Int) = store.edit { it[Keys.OVERLAY_IDLE_TIMEOUT_SEC] = value }
     suspend fun setTheme(value: String) = store.edit { it[Keys.THEME] = value }
     suspend fun setCurrentSessionId(id: String) = store.edit { it[Keys.CURRENT_SESSION_ID] = id }
+
+    suspend fun saveOpenAiProviderSettings(baseUrl: String, model: String, apiKey: String?) {
+        val normalizedBaseUrl = OpenAIProviderConfig.normalizeBaseUrl(baseUrl)
+            ?: throw IllegalArgumentException("Provider URL must be a valid HTTPS URL")
+        val normalizedModel = model.trim().takeIf(String::isNotEmpty)
+            ?: throw IllegalArgumentException("Model name cannot be empty")
+        val encryptedApiKey = apiKey?.trim()?.takeIf(String::isNotEmpty)?.let(::encryptApiKey)
+        store.edit { prefs ->
+            prefs[Keys.OPENAI_BASE_URL] = normalizedBaseUrl
+            prefs[Keys.OPENAI_MODEL] = normalizedModel
+            if (encryptedApiKey != null) prefs[Keys.OPENAI_API_KEY] = encryptedApiKey
+        }
+    }
+
+    suspend fun clearOpenAiApiKey() = store.edit { it.remove(Keys.OPENAI_API_KEY) }
+
+    suspend fun setOpenAiChatModels(models: List<String>) = store.edit { prefs ->
+        val cleaned = models.map(String::trim).filter(String::isNotEmpty).distinct()
+        if (cleaned.isNotEmpty()) prefs[Keys.OPENAI_CHAT_MODELS] = cleaned.joinToString(",")
+    }
+
+    suspend fun setOpenAiDecisionModel(model: String) = store.edit { prefs ->
+        val cleaned = model.trim()
+        if (cleaned.isNotEmpty()) prefs[Keys.OPENAI_DECISION_MODEL] = cleaned
+    }
 
     suspend fun setProtectedPackages(packages: Set<String>) = store.edit {
         it[Keys.PROTECTED_PACKAGES] = packages
@@ -227,7 +290,46 @@ class CopilotPreferences @Inject constructor(
     suspend fun getGoogleTokenExpiryEpochSec(): Long =
         store.data.first()[Keys.GOOGLE_TOKEN_EXPIRY] ?: 0L
 
+    suspend fun getOpenAiApiKey(): String? = store.data.first()[Keys.OPENAI_API_KEY]
+        ?.let { encrypted -> runCatching { decryptApiKey(encrypted) }.getOrNull() }
+
+    private fun encryptApiKey(apiKey: String): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateOpenAiKey())
+        val encrypted = cipher.doFinal(apiKey.toByteArray(Charsets.UTF_8))
+        return Base64.encodeToString(cipher.iv + encrypted, Base64.NO_WRAP)
+    }
+
+    private fun decryptApiKey(encryptedApiKey: String): String {
+        val payload = Base64.decode(encryptedApiKey, Base64.NO_WRAP)
+        val iv = payload.copyOfRange(0, GCM_IV_LENGTH_BYTES)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, getOrCreateOpenAiKey(), GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv))
+        return cipher.doFinal(payload.copyOfRange(GCM_IV_LENGTH_BYTES, payload.size))
+            .decodeToString()
+    }
+
+    private fun getOrCreateOpenAiKey(): SecretKey {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (keyStore.getKey(OPENAI_API_KEY_ALIAS, null) as? SecretKey)?.let { return it }
+
+        val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        keyGenerator.init(
+            KeyGenParameterSpec.Builder(
+                OPENAI_API_KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true)
+                .build(),
+        )
+        return keyGenerator.generateKey()
+    }
+
     companion object {
+        private const val GCM_IV_LENGTH_BYTES = 12
+        private const val GCM_TAG_LENGTH_BITS = 128
         val DEFAULT_WAKE_WORD_PHRASES: Set<String> =
             setOf("hey copilot", "okay copilot", "hi copilot")
     }

@@ -1,18 +1,21 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.hilt)
     alias(libs.plugins.ksp)
-    alias(libs.plugins.google.services) apply false
-    alias(libs.plugins.firebase.crashlytics) apply false
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.sentry.android.gradle)
 }
 
-if (file("google-services.json").exists()) {
-    apply(plugin = "com.google.gms.google-services")
-    apply(plugin = "com.google.firebase.crashlytics")
+val localProps = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.exists() }
+        ?.inputStream()?.use(::load)
 }
+fun secretValue(key: String): String =
+    System.getenv(key) ?: localProps.getProperty(key) ?: ""
 
 val releaseKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
 val releaseKeystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
@@ -68,11 +71,6 @@ android {
 
         buildConfigField(
             "String",
-            "GEMINI_MODEL",
-            "\"${System.getenv("GEMINI_MODEL") ?: "gemini-4-hydrogen"}\"",
-        )
-        buildConfigField(
-            "String",
             "GOOGLE_OAUTH_WEB_CLIENT_ID",
             "\"${System.getenv("GOOGLE_OAUTH_WEB_CLIENT_ID") ?: ""}\"",
         )
@@ -80,6 +78,16 @@ android {
             "String",
             "GOOGLE_OAUTH_WEB_CLIENT_SECRET",
             "\"${System.getenv("GOOGLE_OAUTH_WEB_CLIENT_SECRET") ?: ""}\"",
+        )
+        buildConfigField(
+            "String",
+            "SENTRY_DSN",
+            "\"${secretValue("SENTRY_DSN")}\"",
+        )
+        buildConfigField(
+            "String",
+            "DAVOICE_LICENSE_KEY",
+            "\"${secretValue("DAVOICE_LICENSE_KEY")}\"",
         )
     }
 
@@ -99,11 +107,13 @@ android {
         }
     }
 
+    // DaVoice native engines are arm64-only; the ABI split below only ships arm64-v8a.
+
     splits {
         abi {
             isEnable = true
             reset()
-            include("armeabi-v7a", "arm64-v8a")
+            include("arm64-v8a")
             isUniversalApk = false
         }
     }
@@ -113,8 +123,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
+    kotlin {
+        compilerOptions {
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        }
     }
 
     buildFeatures {
@@ -123,9 +135,19 @@ android {
     }
 
     packaging {
+        jniLibs {
+            pickFirsts += "lib/arm64-v8a/libc++_shared.so"
+            pickFirsts += "lib/armeabi-v7a/libc++_shared.so"
+            useLegacyPackaging = true
+        }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+    }
+
+    // DaVoice model assets must stay uncompressed for mmap loading.
+    androidResources {
+        noCompress("dm", "onnx", "json")
     }
 
     testOptions {
@@ -181,10 +203,10 @@ dependencies {
     // Kotlin serialization (workflow plans, memory facts)
     implementation(libs.kotlinx.serialization.json)
 
-    // Firebase BOM + AI Logic (hybrid inference)
-    implementation(platform(libs.firebase.bom))
-    implementation(libs.firebase.ai)
-    implementation(libs.firebase.crashlytics)
+    // Koog OpenAI-compatible LLM client
+    implementation(libs.koog.openai.client)
+    implementation(libs.koog.http.client.okhttp)
+    implementation(libs.okhttp)
 
     // Google Play services (fused location provider)
     implementation(libs.play.services.location)
@@ -201,9 +223,19 @@ dependencies {
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
 
+    // DaVoice voice-agent SDK (wake word, on-device STT/TTS, local agent LLM)
+    implementation(libs.davoice.keyworddetection)
+    implementation(libs.davoice.tts)
+    implementation(libs.davoice.llm)
+    implementation(libs.picovoice.voice.processor)
+    implementation(libs.multidex)
+    implementation(libs.appcompat)
+
+    // Sentry crash reporting & agent performance tracing
+    implementation(libs.sentry.android)
+
     // Utilities
     implementation(libs.timber)
-    implementation(libs.coil.compose)
 
     // Unit tests
     testImplementation(libs.junit)

@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.flow
 /** Deterministic fake used in unit tests only — never shipped in the app. */
 class FakeInferenceEngine(
     private val scriptedResponse: String = "OK",
-    private val source: InferenceSource = InferenceSource.ON_DEVICE,
+    private val source: InferenceSource = InferenceSource.CLOUD,
     private val latencyMs: Long = 10,
 ) : InferenceEngine {
 
@@ -49,24 +49,3 @@ class FakeInferenceEngine(
     }
 }
 
-/**
- * Fake engine that fails on-device and verifies that the hybrid wrapper
- * falls back to cloud.
- */
-class FailingOnDeviceFake(
-    private val cloudResponse: String = "cloud-answer",
-) : InferenceEngine {
-
-    var fallbackTriggered: Boolean = false
-        private set
-
-    override suspend fun generateText(systemPrompt: String, userPrompt: String): InferenceResult {
-        fallbackTriggered = true
-        return InferenceResult.Complete(cloudResponse, InferenceSource.CLOUD)
-    }
-
-    override fun streamText(systemPrompt: String, userPrompt: String): Flow<InferenceResult> = flow {
-        emit(InferenceResult.Partial(cloudResponse))
-        emit(InferenceResult.Complete(cloudResponse, InferenceSource.CLOUD))
-    }
-}

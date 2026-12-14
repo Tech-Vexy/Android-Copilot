@@ -3,6 +3,7 @@ package com.copilot.android.data.db
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
@@ -14,7 +15,7 @@ import kotlinx.coroutines.flow.Flow
  * "what did Copilot do" audit trail. Args are stored redacted
  * ([com.copilot.android.core.security.SensitiveAppGuard.redactForDisplay]).
  */
-@Entity(tableName = "audit_log")
+@Entity(tableName = "audit_log", indices = [Index(value = ["timestamp"])])
 data class AuditLogEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     @ColumnInfo(name = "timestamp") val timestamp: Long = System.currentTimeMillis(),

@@ -3,8 +3,11 @@ package com.copilot.android.agent.workflow
 import com.copilot.android.agent.device.ActionResult
 import com.copilot.android.agent.device.DeviceActionExecutor
 import com.copilot.android.core.RiskTier
+import com.copilot.android.core.telemetry.AgentTracing
 import com.copilot.android.data.db.WorkflowDao
 import com.copilot.android.data.db.WorkflowEntity
+import com.copilot.android.data.db.WorkflowRunDao
+import com.copilot.android.data.db.WorkflowRunEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.Serializable
@@ -27,6 +30,7 @@ class WorkflowAgent @Inject constructor(
     private val workflowDao: WorkflowDao,
     private val actionExecutor: DeviceActionExecutor,
     private val workflowScheduler: WorkflowScheduler? = null,
+    private val workflowRunDao: WorkflowRunDao? = null,
 ) {
     // -----------------------------------------------------------------------
     // Step model
@@ -184,7 +188,34 @@ class WorkflowAgent @Inject constructor(
      * Executes a saved workflow. Returns a Flow of step results.
      * The caller must have already shown the single-confirmation card.
      */
-    suspend fun executeWorkflow(entity: WorkflowEntity): List<StepResult> {
+    suspend fun executeWorkflow(
+        entity: WorkflowEntity,
+        triggerSource: String = TRIGGER_MANUAL,
+    ): List<StepResult> {
+        return AgentTracing.span(
+            name = "workflow.execute",
+            operation = "workflow.execute",
+            data = mapOf(
+                "workflow.id" to entity.id,
+                "workflow.name" to entity.name,
+                "workflow.trigger" to triggerSource,
+                "gen_ai.pipeline.name" to "copilot-workflows",
+            ),
+        ) { ctx ->
+            executeWorkflowInternal(entity, triggerSource).also { results ->
+                ctx.span?.setData(
+                    "workflow.success",
+                    results.none { it is StepResult.Failure },
+                )
+            }
+        }
+    }
+
+    private suspend fun executeWorkflowInternal(
+        entity: WorkflowEntity,
+        triggerSource: String,
+    ): List<StepResult> {
+        val startedAt = System.currentTimeMillis()
         val steps = try {
             Json.decodeFromString(
                 kotlinx.serialization.builtins.ListSerializer(WorkflowStep.serializer()),
@@ -192,6 +223,7 @@ class WorkflowAgent @Inject constructor(
             )
         } catch (e: Exception) {
             Timber.e(e, "Failed to decode workflow steps")
+            recordRun(entity, triggerSource, startedAt, listOf(StepResult.Failure("Workflow is corrupted: cannot parse steps")))
             return listOf(StepResult.Failure("Workflow is corrupted: cannot parse steps"))
         }
 
@@ -200,7 +232,9 @@ class WorkflowAgent @Inject constructor(
         ) { actionExecutor.isKnownTool(it) }
         if (!scan.isSafe) {
             Timber.w("Workflow '%s' blocked at execution: %s", entity.name, scan.violations)
-            return listOf(StepResult.Failure("Workflow blocked by security guard: ${scan.message()}"))
+            val failure = StepResult.Failure("Workflow blocked by security guard: ${scan.message()}")
+            recordRun(entity, triggerSource, startedAt, listOf(failure))
+            return listOf(failure)
         }
 
         Timber.i("Executing workflow '%s' — %d steps", entity.name, steps.size)
@@ -217,7 +251,37 @@ class WorkflowAgent @Inject constructor(
         }
 
         workflowDao.recordRun(entity.id)
+        recordRun(entity, triggerSource, startedAt, results)
         return results
+    }
+
+    /** Writes a [WorkflowRunEntity] row summarising this execution. */
+    private suspend fun recordRun(
+        entity: WorkflowEntity,
+        triggerSource: String,
+        startedAt: Long,
+        results: List<StepResult>,
+    ) {
+        val dao = workflowRunDao ?: return
+        val failures = results.filterIsInstance<StepResult.Failure>()
+        val succeeded = results.count { it is StepResult.Success }
+        val status = when {
+            failures.isEmpty() -> "success"
+            failures.any { it.fatal } || results.size == 1 && failures.size == 1 -> "failed"
+            else -> "partial"
+        }
+        dao.insert(
+            WorkflowRunEntity(
+                workflowId = entity.id,
+                startedAt = startedAt,
+                finishedAt = System.currentTimeMillis(),
+                triggerSource = triggerSource,
+                status = status,
+                stepsTotal = results.size,
+                stepsSucceeded = succeeded,
+                errorSummary = failures.firstOrNull()?.message?.take(ERROR_SUMMARY_MAX_CHARS),
+            )
+        )
     }
 
     private suspend fun executeStep(step: WorkflowStep): StepResult {
@@ -291,12 +355,14 @@ class WorkflowAgent @Inject constructor(
 
     suspend fun deleteWorkflow(entity: WorkflowEntity) {
         workflowScheduler?.cancel(entity.id)
+        workflowRunDao?.deleteForWorkflow(entity.id)
         workflowDao.delete(entity)
     }
 
     suspend fun deleteWorkflowByName(name: String): Boolean {
         val entity = workflowDao.findByName(name) ?: return false
         workflowScheduler?.cancel(entity.id)
+        workflowRunDao?.deleteForWorkflow(entity.id)
         workflowDao.delete(entity)
         return true
     }
@@ -315,15 +381,23 @@ class WorkflowAgent @Inject constructor(
         return true
     }
 
-    suspend fun runWorkflowByName(name: String): WorkflowRunResult {
+    suspend fun runWorkflowByName(
+        name: String,
+        triggerSource: String = TRIGGER_ASSISTANT,
+    ): WorkflowRunResult {
         val entity = workflowDao.findByName(name)
             ?: return WorkflowRunResult.NotFound(name)
-        val results = executeWorkflow(entity)
+        val results = executeWorkflow(entity, triggerSource)
         return WorkflowRunResult.Completed(entity, results)
     }
 
     companion object {
+        const val TRIGGER_MANUAL = "manual"
+        const val TRIGGER_SCHEDULED = "scheduled"
+        const val TRIGGER_ASSISTANT = "assistant"
+
         private const val STEP_DELAY_MS = 800L // brief pause between steps for UI settle
+        private const val ERROR_SUMMARY_MAX_CHARS = 200
         private const val NEGATION_WINDOW = 3
         val SCHEDULE_REGEX = Regex("""([01]\d|2[0-3]):[0-5]\d""")
         val NEGATION_CUES = setOf(
