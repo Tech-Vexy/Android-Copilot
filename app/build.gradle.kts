@@ -206,6 +206,7 @@ dependencies {
     // Koog OpenAI-compatible LLM client
     implementation(libs.koog.openai.client)
     implementation(libs.koog.http.client.okhttp)
+    implementation(libs.okhttp)
 
     // Google Play services (fused location provider)
     implementation(libs.play.services.location)

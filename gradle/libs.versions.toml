@@ -30,6 +30,7 @@ davoice = "1.0.0"
 picovoice-voice-processor = "1.0.2"
 multidex = "2.0.1"
 appcompat = "1.7.0"
+okhttp = "4.12.0"
 
 [libraries]
 # AndroidX
@@ -102,6 +103,7 @@ davoice-llm = { group = "com.davoice", name = "llm", version.ref = "davoice" }
 picovoice-voice-processor = { group = "ai.picovoice", name = "android-voice-processor", version.ref = "picovoice-voice-processor" }
 multidex = { group = "androidx.multidex", name = "multidex", version.ref = "multidex" }
 appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }
+okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
