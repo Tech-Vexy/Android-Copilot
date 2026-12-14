@@ -74,10 +74,13 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          DAVOICE_LICENSE_KEY: ${{ secrets.DAVOICE_LICENSE_KEY }}
         run: ./gradlew assembleRelease --stacktrace
 
       - name: Build ABI-specific debug APKs for pull requests without secrets
         if: github.event_name == 'pull_request' || steps.android-signing.outputs.configured != 'true'
+        env:
+          DAVOICE_LICENSE_KEY: ${{ secrets.DAVOICE_LICENSE_KEY }}
         run: ./gradlew assembleDebug --stacktrace
 
       - name: Verify release APK signatures
