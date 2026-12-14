@@ -13,9 +13,9 @@ import com.copilot.android.core.telemetry.AgentTracing
 import com.copilot.android.data.prefs.CopilotPreferences
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonNull
@@ -75,24 +75,24 @@ class KoogInferenceEngine @Inject constructor(
         userPrompt: String,
         includeTools: Boolean,
         role: ModelRole,
-    ): Flow<InferenceResult> = flow {
+    ): Flow<InferenceResult> = channelFlow {
         val apiKey = preferences.getOpenAiApiKey()
         if (apiKey.isNullOrBlank()) {
-            emit(InferenceResult.Failure("Add an OpenAI-compatible API key in Settings → Integrations."))
-            return@flow
+            send(InferenceResult.Failure("Add an OpenAI-compatible API key in Settings → Integrations."))
+            return@channelFlow
         }
 
         val configuredUrl = preferences.openAiBaseUrl.first()
         val baseUrl = OpenAIProviderConfig.normalizeBaseUrl(configuredUrl)
         if (baseUrl == null) {
-            emit(InferenceResult.Failure("The OpenAI-compatible provider URL is invalid."))
-            return@flow
+            send(InferenceResult.Failure("The OpenAI-compatible provider URL is invalid."))
+            return@channelFlow
         }
 
         val candidates = resolveModelCandidates(role)
         if (candidates.isEmpty()) {
-            emit(InferenceResult.Failure("Set a model name in Settings → Integrations."))
-            return@flow
+            send(InferenceResult.Failure("Set a model name in Settings → Integrations."))
+            return@channelFlow
         }
 
         var lastFailure: InferenceResult.Failure? = null
@@ -105,25 +105,25 @@ class KoogInferenceEngine @Inject constructor(
                     systemPrompt = systemPrompt,
                     userPrompt = userPrompt,
                     includeTools = includeTools,
-                ) { emit(it) }
+                ) { send(it) }
             ) {
                 is AttemptResult.Success -> {
-                    emit(
+                    send(
                         InferenceResult.Complete(
                             fullText = outcome.text,
                             source = InferenceSource.CLOUD,
                             toolCalls = outcome.toolCalls,
                         ),
                     )
-                    return@flow
+                    return@channelFlow
                 }
                 is AttemptResult.Failed -> {
                     lastFailure = outcome.failure
                     if (outcome.emittedOutput) {
                         // Partial tokens already reached the user — don't retry
                         // with another model and duplicate the response.
-                        emit(outcome.failure)
-                        return@flow
+                        send(outcome.failure)
+                        return@channelFlow
                     }
                     Timber.i(
                         "Model '%s' failed before producing output (%s); trying fallback",
@@ -132,7 +132,7 @@ class KoogInferenceEngine @Inject constructor(
                 }
             }
         }
-        emit(lastFailure ?: InferenceResult.Failure("The provider returned no response"))
+        send(lastFailure ?: InferenceResult.Failure("The provider returned no response"))
     }
 
     /** Ordered model candidates for [role]: the user's configured model first, then defaults. */

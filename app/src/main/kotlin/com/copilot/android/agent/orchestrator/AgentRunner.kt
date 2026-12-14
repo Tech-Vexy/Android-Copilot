@@ -32,7 +32,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeoutOrNull
@@ -139,7 +139,7 @@ class AgentRunner @Inject constructor(
      * resolved without a new inference call; on approval the observe–act loop
      * resumes from the refreshed device state.
      */
-    fun sendMessage(userText: String): Flow<AgentEvent> = flow {
+    fun sendMessage(userText: String): Flow<AgentEvent> = channelFlow {
         val sid = currentSessionId()
 
         // Per-app pause: the user can silence Copilot entirely while a
@@ -150,9 +150,9 @@ class AgentRunner @Inject constructor(
         ) {
             Timber.i("Message ignored — Copilot paused in %s", foregroundPkg)
             val pausedMsg = "Copilot is paused in this app."
-            emit(AgentEvent.Token(pausedMsg))
-            emit(AgentEvent.ResponseComplete(pausedMsg, InferenceSource.UNAVAILABLE))
-            return@flow
+            send(AgentEvent.Token(pausedMsg))
+            send(AgentEvent.ResponseComplete(pausedMsg, InferenceSource.UNAVAILABLE))
+            return@channelFlow
         }
 
         // Expire pending confirmations/choices older than the TTL.
@@ -189,24 +189,24 @@ class AgentRunner @Inject constructor(
             when {
                 AFFIRMATIVE_REGEX.matches(userText.trim()) -> {
                     persistExchange(userText, "", sid, includeAgent = false)
-                    confirmAction(action.id).collect { emit(it) }
-                    return@flow
+                    confirmAction(action.id).collect { send(it) }
+                    return@channelFlow
                 }
                 NEGATIVE_REGEX.matches(userText.trim()) -> {
                     pendingActionsMap.remove(action.id)
                     pendingResumes.remove(action.id)
                     _pendingActions.value = pendingActionsMap.values.toList()
                     persistExchange(userText, "❌ Cancelled: ${action.title}", sid)
-                    emit(AgentEvent.Token("❌ Cancelled.\n"))
-                    emit(AgentEvent.ResponseComplete("❌ Cancelled.", InferenceSource.UNAVAILABLE))
-                    return@flow
+                    send(AgentEvent.Token("❌ Cancelled.\n"))
+                    send(AgentEvent.ResponseComplete("❌ Cancelled.", InferenceSource.UNAVAILABLE))
+                    return@channelFlow
                 }
             }
         }
 
         if (!sendMutex.tryLock()) {
-            emit(AgentEvent.Error("Copilot is still processing your previous message — please wait."))
-            return@flow
+            send(AgentEvent.Error("Copilot is still processing your previous message — please wait."))
+            return@channelFlow
         }
 
         try {
@@ -224,16 +224,16 @@ class AgentRunner @Inject constructor(
                 if (match != null) {
                     Timber.i("Resolved pending choice %s via text match: %s", choiceId, match.id)
                     persistExchange(userText, "", sid, includeAgent = false)
-                    selectChoiceInner(choiceId, match.id) { emit(it) }
-                    return@flow
+                    selectChoiceInner(choiceId, match.id) { send(it) }
+                    return@channelFlow
                 }
             }
 
             // --- Workflow trigger match: auto-offer saved workflows ---------
             val triggerMatch = workflowAgent.matchTrigger(userText)
             if (triggerMatch != null) {
-                offerWorkflowTrigger(triggerMatch, userText, sid) { emit(it) }
-                return@flow
+                offerWorkflowTrigger(triggerMatch, userText, sid) { send(it) }
+                return@channelFlow
             }
 
             val useComputerUseModel = isComputerUseRequest(userText)
@@ -248,9 +248,9 @@ class AgentRunner @Inject constructor(
                 firstPrompt = contextualPrompt,
                 useComputerUseModel = useComputerUseModel,
                 priorNotes = emptyList(),
-            ) { emit(it) }
+            ) { send(it) }
             persistExchange(userText, turn.fullText, sid, includeAgent = turn.fullText.isNotBlank())
-            emit(AgentEvent.ResponseComplete(turn.fullText, turn.source))
+            send(AgentEvent.ResponseComplete(turn.fullText, turn.source))
 
             // Periodic long-term memory distillation
             exchangesSinceDistill++
@@ -827,13 +827,13 @@ class AgentRunner @Inject constructor(
     // -----------------------------------------------------------------------
 
     /** Called by the UI when the user approves a pending action. Returns a cold Flow. */
-    fun confirmAction(actionId: String): Flow<AgentEvent> = flow {
+    fun confirmAction(actionId: String): Flow<AgentEvent> = channelFlow {
         if (!sendMutex.tryLock()) {
-            emit(AgentEvent.Error("Copilot is still processing your previous message — please wait."))
-            return@flow
+            send(AgentEvent.Error("Copilot is still processing your previous message — please wait."))
+            return@channelFlow
         }
         try {
-            confirmActionInner(actionId) { emit(it) }
+            confirmActionInner(actionId) { send(it) }
         } finally {
             sendMutex.unlock()
         }
@@ -894,13 +894,13 @@ class AgentRunner @Inject constructor(
     }
 
     /** Called by the UI when the user picks a disambiguation option. Returns a cold Flow. */
-    fun selectChoice(choiceId: String, optionId: String): Flow<AgentEvent> = flow {
+    fun selectChoice(choiceId: String, optionId: String): Flow<AgentEvent> = channelFlow {
         if (!sendMutex.tryLock()) {
-            emit(AgentEvent.Error("Copilot is still processing your previous message — please wait."))
-            return@flow
+            send(AgentEvent.Error("Copilot is still processing your previous message — please wait."))
+            return@channelFlow
         }
         try {
-            selectChoiceInner(choiceId, optionId) { emit(it) }
+            selectChoiceInner(choiceId, optionId) { send(it) }
         } finally {
             sendMutex.unlock()
         }

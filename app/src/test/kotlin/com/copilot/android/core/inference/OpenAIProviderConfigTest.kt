@@ -10,7 +10,7 @@ class OpenAIProviderConfigTest {
     @Test
     fun `NVIDIA defaults use an OpenAI compatible endpoint and model`() {
         assertEquals("https://integrate.api.nvidia.com/v1", OpenAIProviderConfig.DEFAULT_BASE_URL)
-        assertEquals("meta/llama-3.1-8b-instruct", OpenAIProviderConfig.DEFAULT_MODEL)
+        assertEquals("thinkingmachines/inkling-2-mini", OpenAIProviderConfig.DEFAULT_MODEL)
         assertEquals(
             "https://integrate.api.nvidia.com",
             OpenAIProviderConfig.clientBaseUrl(OpenAIProviderConfig.DEFAULT_BASE_URL),

@@ -143,15 +143,18 @@ class OverlayViewModelTest {
     }
 
     @Test
-    fun `listening state combines capture and wake word`() {
-        wakeWordListeningFlow.value = true
+    fun `listening state is forwarded from the voice manager`() {
+        // DavoiceVoiceManager combines wake-word and capture state into
+        // isListening; the view model only forwards it.
+        listeningFlow.value = true
         assertTrue(viewModel.isListening.value)
+
+        wakeWordListeningFlow.value = true
         assertTrue(viewModel.isWakeWordListening.value)
         assertFalse(viewModel.isVoiceCaptureListening.value)
 
         voiceCaptureFlow.value = true
         wakeWordListeningFlow.value = false
-        assertTrue(viewModel.isListening.value)
         assertTrue(viewModel.isVoiceCaptureListening.value)
     }
 
