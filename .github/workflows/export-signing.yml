@@ -1,0 +1,41 @@
+name: Export signing bundle
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write signing bundle
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          DAVOICE_LICENSE_KEY: ${{ secrets.DAVOICE_LICENSE_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > out/android-release.jks
+          test -s out/android-release.jks || { echo "keystore decoded empty"; exit 1; }
+          chmod 600 out/android-release.jks
+          {
+            echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
+            echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS"
+            echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
+          } > out/signing.env
+          printf '%s' "$GOOGLE_SERVICES_JSON" > out/google-services.json
+          test -s out/google-services.json || { echo "google-services.json empty"; exit 1; }
+          printf '%s' "$DAVOICE_LICENSE_KEY" > out/davoice-license-key.txt
+          chmod 600 out/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signing-bundle
+          path: out/
+          retention-days: 1
+          if-no-files-found: error
